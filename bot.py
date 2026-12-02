@@ -1,5 +1,7 @@
 import os
 import re
+import json
+import html
 import discord
 from discord.ext import commands, tasks
 from discord import app_commands, ui, Embed, SelectOption
@@ -10,7 +12,7 @@ import asyncio
 from datetime import datetime, timedelta, time as dtime, timezone
 from bs4 import BeautifulSoup
 import psutil
-from flask import Flask, jsonify
+from flask import Flask, jsonify, Response, abort
 from threading import Thread
 import time
 
@@ -303,6 +305,84 @@ TEXTS = {
     }
 }
 
+# === Тексты для лобби (дополняют TEXTS) ===
+LOBBY_TEXTS = {
+    'en': {
+        'not_in_game': '❌ You are not currently in a game!\n\nStart a game and create a lobby first. Also make sure **Game details** are set to **Public** in Steam: Profile → Edit Profile → Privacy Settings.',
+        'lobby_api_error': '❌ Steam is not responding right now. Please try again in a minute.',
+        'lobby_cooldown': '⏳ Please wait {seconds}s before using this command again.',
+        'lobby_post_failed': '❌ I could not post in this channel. Check my permissions (Send Messages, Embed Links).',
+        'invite_invalid_target': '❌ You can\'t invite yourself or a bot.',
+        'invite_dm_closed': '❌ Could not send the invitation to {user}. They may have DMs disabled.',
+        'lobby_expired': 'Lobby announcement expired',
+        'lobby_copy_btn': 'Copy Link',
+        'lobby_help_btn': 'Help',
+        'lobby_copy_msg': '**📋 Your link:**\n```\n{link}\n```\n• PC: press `Win+R`, paste and hit Enter\n• Or paste it into your browser address bar',
+        'lobby_help_title': '❓ How to join a Steam lobby',
+        'lobby_help_pc_name': '🖥️ PC',
+        'lobby_help_pc_value': '• Click **Join Lobby** (opens a page that launches Steam)\n• Or **Copy Link** → `Win+R` → paste → Enter',
+        'lobby_help_mobile_name': '📱 Mobile',
+        'lobby_help_mobile_value': 'Steam lobbies can only be joined from a PC. Copy the link and send it to yourself.',
+        'lobby_help_trouble_name': '⚠️ Troubleshooting',
+        'lobby_help_trouble_value': '• Steam must be running\n• You must own the game\n• The lobby may already be full or closed',
+        'lobby_info_name': '🎮 Game Information',
+        'lobby_info_value': '**Game:** {game}\n**Host:** {host}',
+        'lobby_how_to_join_name': '🔗 How to Join',
+        'lobby_how_to_join_value': '**1.** Click **Join Lobby** below\n**2.** Or press **Copy Link**, then `Win+R` → paste → Enter',
+        'lobby_direct_link_name': '📎 Direct Link',
+    },
+    'ru': {
+        'not_in_game': '❌ Вы сейчас не в игре!\n\nЗапустите игру и создайте лобби. Также проверьте, что **Игровые данные** открыты (**Публичные**) в Steam: Профиль → Редактировать профиль → Настройки приватности.',
+        'lobby_api_error': '❌ Steam сейчас не отвечает. Попробуйте ещё раз через минуту.',
+        'lobby_cooldown': '⏳ Подождите {seconds} сек. перед повторным использованием команды.',
+        'lobby_post_failed': '❌ Не удалось отправить сообщение в этот канал. Проверьте мои права (отправка сообщений, встраивание ссылок).',
+        'invite_invalid_target': '❌ Нельзя пригласить самого себя или бота.',
+        'invite_dm_closed': '❌ Не удалось отправить приглашение {user}. Возможно, у игрока закрыты личные сообщения.',
+        'lobby_expired': 'Объявление о лобби устарело',
+        'lobby_copy_btn': 'Копировать ссылку',
+        'lobby_help_btn': 'Помощь',
+        'lobby_copy_msg': '**📋 Ваша ссылка:**\n```\n{link}\n```\n• ПК: нажмите `Win+R`, вставьте ссылку и Enter\n• Или вставьте её в адресную строку браузера',
+        'lobby_help_title': '❓ Как зайти в лобби Steam',
+        'lobby_help_pc_name': '🖥️ ПК',
+        'lobby_help_pc_value': '• Нажмите **Присоединиться к лобби** (откроется страница, которая запустит Steam)\n• Или **Копировать ссылку** → `Win+R` → вставить → Enter',
+        'lobby_help_mobile_name': '📱 Телефон',
+        'lobby_help_mobile_value': 'В лобби Steam можно зайти только с ПК. Скопируйте ссылку и отправьте её себе.',
+        'lobby_help_trouble_name': '⚠️ Если не работает',
+        'lobby_help_trouble_value': '• Steam должен быть запущен\n• У вас должна быть эта игра\n• Лобби могло заполниться или закрыться',
+        'lobby_info_name': '🎮 Информация об игре',
+        'lobby_info_value': '**Игра:** {game}\n**Хост:** {host}',
+        'lobby_how_to_join_name': '🔗 Как присоединиться',
+        'lobby_how_to_join_value': '**1.** Нажмите **Присоединиться к лобби** ниже\n**2.** Или **Копировать ссылку**, затем `Win+R` → вставить → Enter',
+        'lobby_direct_link_name': '📎 Прямая ссылка',
+    },
+    'ua': {
+        'not_in_game': '❌ Ви зараз не в грі!\n\nЗапустіть гру і створіть лобі. Також перевірте, що **Ігрові дані** відкриті (**Публічні**) в Steam: Профіль → Редагувати профіль → Налаштування приватності.',
+        'lobby_api_error': '❌ Steam зараз не відповідає. Спробуйте ще раз за хвилину.',
+        'lobby_cooldown': '⏳ Зачекайте {seconds} сек. перед повторним використанням команди.',
+        'lobby_post_failed': '❌ Не вдалося надіслати повідомлення в цей канал. Перевірте мої права (надсилання повідомлень, вбудовування посилань).',
+        'invite_invalid_target': '❌ Не можна запросити себе або бота.',
+        'invite_dm_closed': '❌ Не вдалося надіслати запрошення {user}. Можливо, у гравця закриті особисті повідомлення.',
+        'lobby_expired': 'Оголошення про лобі застаріло',
+        'lobby_copy_btn': 'Копіювати посилання',
+        'lobby_help_btn': 'Допомога',
+        'lobby_copy_msg': '**📋 Ваше посилання:**\n```\n{link}\n```\n• ПК: натисніть `Win+R`, вставте посилання і Enter\n• Або вставте його в адресний рядок браузера',
+        'lobby_help_title': '❓ Як зайти в лобі Steam',
+        'lobby_help_pc_name': '🖥️ ПК',
+        'lobby_help_pc_value': '• Натисніть **Приєднатися до лобі** (відкриється сторінка, яка запустить Steam)\n• Або **Копіювати посилання** → `Win+R` → вставити → Enter',
+        'lobby_help_mobile_name': '📱 Телефон',
+        'lobby_help_mobile_value': 'До лобі Steam можна приєднатися лише з ПК. Скопіюйте посилання і надішліть собі.',
+        'lobby_help_trouble_name': '⚠️ Якщо не працює',
+        'lobby_help_trouble_value': '• Steam має бути запущений\n• У вас має бути ця гра\n• Лобі могло заповнитися або закритися',
+        'lobby_info_name': '🎮 Інформація про гру',
+        'lobby_info_value': '**Гра:** {game}\n**Хост:** {host}',
+        'lobby_how_to_join_name': '🔗 Як приєднатися',
+        'lobby_how_to_join_value': '**1.** Натисніть **Приєднатися до лобі** нижче\n**2.** Або **Копіювати посилання**, потім `Win+R` → вставити → Enter',
+        'lobby_direct_link_name': '📎 Пряме посилання',
+    },
+}
+for _lang, _texts in LOBBY_TEXTS.items():
+    TEXTS[_lang].update(_texts)
+
 # === Intents ===
 INTENTS = discord.Intents.default()
 INTENTS.members = True
@@ -337,6 +417,49 @@ def health():
         'status': 'healthy' if bot_ready else 'starting',
         'uptime': time.time()
     })
+
+# === Redirect-страницы для steam:// (Discord не принимает steam:// в link-кнопках) ===
+_REDIRECT_PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Opening Steam…</title>
+<style>
+body{{font-family:system-ui,sans-serif;background:#1b2838;color:#c7d5e0;display:flex;
+align-items:center;justify-content:center;min-height:100vh;margin:0;text-align:center}}
+a.btn{{display:inline-block;margin-top:16px;padding:12px 24px;background:#66c0f4;color:#1b2838;
+border-radius:4px;text-decoration:none;font-weight:600}}
+code{{display:block;margin-top:16px;color:#8f98a0;word-break:break-all}}
+</style></head>
+<body><div>
+<h2>Opening Steam…</h2>
+<p>If nothing happens, make sure Steam is running and click the button.</p>
+<a class="btn" href="{link}">Join</a>
+<code>{link}</code>
+</div>
+<script>setTimeout(function(){{ window.location.href = {link_js}; }}, 300);</script>
+</body></html>"""
+
+
+def _redirect_page(steam_link: str) -> Response:
+    page = _REDIRECT_PAGE.format(link=html.escape(steam_link, quote=True), link_js=json.dumps(steam_link))
+    resp = Response(page, mimetype='text/html')
+    resp.headers['Cache-Control'] = 'no-store'
+    resp.headers['X-Robots-Tag'] = 'noindex'
+    return resp
+
+
+@app.route('/join/<int:appid>/<int:lobby_id>/<int:steam_id>')
+def join_lobby_redirect(appid: int, lobby_id: int, steam_id: int):
+    return _redirect_page(f'steam://joinlobby/{appid}/{lobby_id}/{steam_id}')
+
+
+@app.route('/connect/<addr>')
+def connect_server_redirect(addr: str):
+    if not re.fullmatch(r'(?:\d{1,3}\.){3}\d{1,3}:\d{1,5}', addr):
+        abort(400)
+    return _redirect_page(f'steam://connect/{addr}')
+
 
 def run_flask():
     app.run(host='0.0.0.0', port=PORT)
@@ -530,116 +653,135 @@ async def get_game_info_by_appid(appid: int):
             LIMIT 1
         ''', appid)
 
-def parse_lobby_link(lobby_link: str) -> dict | None:
-    """Парсит Steam lobby ссылку и извлекает appid, lobby_id, steam_id"""
-    pattern = r'steam://joinlobby/(\d+)/(\d+)/(\d+)'
-    match = re.match(pattern, lobby_link.strip())
-    
-    if match:
+# === Steam Lobby ===
+LOBBY_LINK_RE = re.compile(r'steam://joinlobby/(\d+)/(\d+)/(\d+)')
+CONNECT_LINK_RE = re.compile(r'steam://connect/((?:\d{1,3}\.){3}\d{1,3}:\d{1,5})')
+INVALID_SERVER_ADDRS = {'', '0.0.0.0:0'}
+
+LOBBY_USER_COOLDOWN = 30      # секунд между /create_lobby и /invite у одного пользователя
+LOBBY_CACHE_TTL = 15          # секунд кэша ответа Steam API (защита от спама командами)
+_lobby_cooldowns: Dict[int, float] = {}
+_lobby_cache: Dict[int, tuple] = {}
+
+# Публичный базовый URL бота (нужен для кнопки "Join Lobby": Discord не принимает steam:// в link-кнопках).
+# На Render подставляется автоматически через RENDER_EXTERNAL_URL.
+PUBLIC_BASE_URL = (os.getenv('PUBLIC_BASE_URL') or os.getenv('RENDER_EXTERNAL_URL') or '').rstrip('/')
+
+
+def parse_lobby_link(link: str) -> dict | None:
+    """Разбирает steam://joinlobby/APPID/LOBBYID/STEAMID или steam://connect/IP:PORT."""
+    link = (link or '').strip()
+
+    m = LOBBY_LINK_RE.fullmatch(link)
+    if m:
         return {
-            'appid': int(match.group(1)),
-            'lobby_id': match.group(2),
-            'steam_id': match.group(3),
-            'full_link': lobby_link.strip()
+            'kind': 'lobby',
+            'appid': int(m.group(1)),
+            'lobby_id': m.group(2),
+            'steam_id': m.group(3),
+            'full_link': link,
         }
+
+    m = CONNECT_LINK_RE.fullmatch(link)
+    if m:
+        return {'kind': 'connect', 'address': m.group(1), 'full_link': link}
+
     return None
 
-async def get_lobby_from_profile(discord_id: int) -> dict | None:
-    """Получает активное лобби из профиля Steam пользователя"""
+
+def web_join_url(lobby: dict) -> str | None:
+    """HTTPS-ссылка на страницу-редирект бота, которая откроет steam:// (для link-кнопки Discord)."""
+    if not PUBLIC_BASE_URL:
+        return None
+    if lobby.get('kind') == 'lobby':
+        return f"{PUBLIC_BASE_URL}/join/{lobby['appid']}/{lobby['lobby_id']}/{lobby['steam_id']}"
+    if lobby.get('kind') == 'connect':
+        return f"{PUBLIC_BASE_URL}/connect/{lobby['address']}"
+    return None
+
+
+async def get_lobby_from_profile(discord_id: int) -> dict:
+    """
+    Получает ссылку на лобби/сервер текущей игры пользователя через Steam Web API.
+
+    GetPlayerSummaries возвращает:
+      * lobbysteamid  - ID лобби, в котором сидит игрок (если игра его публикует);
+      * gameserverip  - ip:port сервера, на котором играет игрок.
+    Парсинг HTML профиля не нужен: Steam не отдаёт join-ссылку анонимным запросам.
+    """
+    now = time.monotonic()
+    cached = _lobby_cache.get(discord_id)
+    if cached and now - cached[0] < LOBBY_CACHE_TTL:
+        return cached[1]
+
     profile = await get_profile(discord_id)
     if not profile:
         return {'error': 'no_profile'}
-    
-    steam_url = profile['steam_url']
-    ident = parse_steam_url(steam_url)
+
+    ident = parse_steam_url(profile['steam_url'])
     if not ident:
         return {'error': 'invalid_url'}
-    
-    steamid = await resolve_steamid(ident)
-    if not steamid:
-        return {'error': 'invalid_steamid'}
-    
-    async with aiohttp.ClientSession() as session:
-        async with session.get(
-            'https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/',
-            params={'key': STEAM_API_KEY, 'steamids': steamid}
-        ) as resp:
-            if not resp.ok:
-                return {'error': 'api_error'}
-            
-            data = await resp.json()
-            players = data.get('response', {}).get('players', [])
-            
-            if not players:
-                return {'error': 'player_not_found'}
-            
-            player = players[0]
-            
-            if player.get('communityvisibilitystate') != 3:
-                return {'error': 'profile_private'}
-            
-            if 'gameid' not in player:
-                return {'error': 'not_in_game'}
-            
-            appid = int(player['gameid'])
-            game_name = player.get('gameextrainfo', 'Unknown Game')
-        
-        try:
-            async with session.get(steam_url, timeout=aiohttp.ClientTimeout(total=10)) as resp:
-                if resp.ok:
-                    html = await resp.text()
-                    
-                    lobby_pattern = r'steam://joinlobby/(\d+)/(\d+)/(\d+)'
-                    match = re.search(lobby_pattern, html)
-                    
-                    if match:
-                        lobby_appid = int(match.group(1))
-                        lobby_id = match.group(2)
-                        lobby_steamid = match.group(3)
-                        
-                        if lobby_appid == appid:
-                            return {
-                                'appid': appid,
-                                'lobby_id': lobby_id,
-                                'steam_id': lobby_steamid,
-                                'full_link': f'steam://joinlobby/{appid}/{lobby_id}/{lobby_steamid}',
-                                'game_name': game_name
-                            }
-        except Exception as e:
-            print(f"Error parsing profile for lobby: {e}")
-        
-        try:
+
+    try:
+        steamid = await resolve_steamid(ident)
+        if not steamid:
+            return {'error': 'invalid_steamid'}
+
+        timeout = aiohttp.ClientTimeout(total=10)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(
-                f'https://steamcommunity.com/profiles/{steamid}',
-                timeout=aiohttp.ClientTimeout(total=10)
+                'https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/',
+                params={'key': STEAM_API_KEY, 'steamids': steamid},
             ) as resp:
-                if resp.ok:
-                    html = await resp.text()
-                    
-                    js_pattern = r'g_rgProfileData\s*=\s*({[^;]+});'
-                    js_match = re.search(js_pattern, html)
-                    
-                    if js_match:
-                        try:
-                            import json
-                            profile_data = json.loads(js_match.group(1))
-                            
-                            if 'rich_presence' in profile_data:
-                                rp = profile_data['rich_presence']
-                                if 'steam_display' in rp and 'joinable' in rp.get('steam_display', '').lower():
-                                    return {
-                                        'appid': appid,
-                                        'lobby_id': '0',
-                                        'steam_id': steamid,
-                                        'full_link': f'steam://joinlobby/{appid}/0/{steamid}',
-                                        'game_name': game_name
-                                    }
-                        except:
-                            pass
-        except Exception as e:
-            print(f"Error getting rich presence: {e}")
-        
+                if resp.status != 200:
+                    return {'error': 'api_error'}
+                data = await resp.json()
+    except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+        print(f"Steam API error while fetching lobby: {e}")
+        return {'error': 'api_error'}
+
+    players = data.get('response', {}).get('players', [])
+    if not players:
+        return {'error': 'player_not_found'}
+    player = players[0]
+
+    if player.get('communityvisibilitystate') != 3:
+        return {'error': 'profile_private'}
+
+    if 'gameid' not in player:
+        # Тот же ответ, если "Game details" скрыты в настройках приватности
+        return {'error': 'not_in_game'}
+
+    appid = int(player['gameid'])
+    game_name = player.get('gameextrainfo') or 'Unknown Game'
+
+    lobby_sid = str(player.get('lobbysteamid') or '0')
+    server_addr = player.get('gameserverip') or ''
+
+    if lobby_sid != '0':
+        result = {
+            'kind': 'lobby',
+            'appid': appid,
+            'lobby_id': lobby_sid,
+            'steam_id': steamid,
+            'full_link': f'steam://joinlobby/{appid}/{lobby_sid}/{steamid}',
+            'game_name': game_name,
+        }
+    elif server_addr not in INVALID_SERVER_ADDRS and CONNECT_LINK_RE.fullmatch(f'steam://connect/{server_addr}'):
+        result = {
+            'kind': 'connect',
+            'appid': appid,
+            'address': server_addr,
+            'full_link': f'steam://connect/{server_addr}',
+            'game_name': game_name,
+        }
+    else:
+        # Ошибки не кэшируем: пользователь мог только что создать лобби
         return {'error': 'game_no_lobby', 'game_name': game_name, 'appid': appid}
+
+    _lobby_cache[discord_id] = (now, result)
+    return result
+
 
 async def set_server_lang(guild_id: int, lang: str):
     server_langs[guild_id] = lang
@@ -1214,108 +1356,77 @@ class GamesView(ui.View):
         PAGINATION_VIEWS[self.message.id] = self
 
 class LobbyJoinView(ui.View):
-    """View с кнопкой для присоединения к лобби через steam:// протокол"""
-    def __init__(self, lobby_link: str, guild_id: int, timeout: int = 900):
+    """Кнопки под объявлением о лобби: Join (через HTTPS-редирект), Copy Link, Help."""
+
+    def __init__(self, lobby: dict, guild_id: int, timeout: int = 900):
         super().__init__(timeout=timeout)
-        self.lobby_link = lobby_link
+        self.lobby = lobby
+        self.lobby_link = lobby['full_link']
         self.guild_id = guild_id
-        
-        join_button = ui.Button(
-            label="🎮 Join Lobby",
-            style=discord.ButtonStyle.link,
-            url=lobby_link,
-            emoji="🎮"
-        )
-        self.add_item(join_button)
-        
+        self.message: discord.Message | None = None
+
+        # Discord не принимает steam:// в link-кнопках, поэтому ведём через HTTPS-страницу бота
+        web_url = web_join_url(lobby)
+        if web_url:
+            self.add_item(ui.Button(
+                label=t(guild_id, 'join_button'),
+                style=discord.ButtonStyle.link,
+                url=web_url,
+            ))
+
         copy_button = ui.Button(
-            label="📋 Copy Link",
+            label=t(guild_id, 'lobby_copy_btn'),
             style=discord.ButtonStyle.secondary,
-            custom_id="copy_lobby_link",
-            emoji="📋"
+            emoji="📋",
         )
         copy_button.callback = self.copy_link_callback
         self.add_item(copy_button)
-        
+
         help_button = ui.Button(
-            label="❓ Help",
+            label=t(guild_id, 'lobby_help_btn'),
             style=discord.ButtonStyle.secondary,
-            custom_id="lobby_help",
-            emoji="❓"
+            emoji="❓",
         )
         help_button.callback = self.help_callback
         self.add_item(help_button)
-        
-        self.message: discord.Message | None = None
 
     async def copy_link_callback(self, interaction: discord.Interaction):
-        """Отправляет ссылку для копирования"""
+        gid = interaction.guild_id or self.guild_id
         await interaction.response.send_message(
-            f"**📋 Copy this link:**\n\n{self.lobby_link}\n\n"
-            f"**How to use:**\n"
-            f"• Desktop: Paste in browser or Win+R\n"
-            f"• Mobile: Long press and open with Steam app",
-            ephemeral=True
+            t(gid, 'lobby_copy_msg', link=self.lobby_link),
+            ephemeral=True,
         )
 
     async def help_callback(self, interaction: discord.Interaction):
-        """Показывает подробную инструкцию"""
-        help_embed = Embed(
-            title="❓ How to Join Steam Lobby",
-            description="There are several ways to join the lobby:",
-            color=0x0099ff
-        )
-        
-        help_embed.add_field(
-            name="🖥️ Desktop (Recommended)",
-            value=(
-                "**Method 1:** Click 'Join Lobby' button\n"
-                "**Method 2:** Click 'Copy Link', then:\n"
-                "  • Press `Win+R` (Windows) or `Cmd+Space` (Mac)\n"
-                "  • Paste the link and press Enter\n"
-                "**Method 3:** Copy link and paste in browser address bar"
-            ),
-            inline=False
-        )
-        
-        help_embed.add_field(
-            name="📱 Mobile",
-            value=(
-                "1. Click 'Copy Link'\n"
-                "2. Long press the link\n"
-                "3. Select 'Open with Steam'\n"
-                "4. Steam app will open and join the lobby"
-            ),
-            inline=False
-        )
-        
-        help_embed.add_field(
-            name="⚠️ Troubleshooting",
-            value=(
-                "• Make sure Steam is running\n"
-                "• Check you own the game\n"
-                "• Verify your Steam profile is public\n"
-                "• Try copying the link manually"
-            ),
-            inline=False
-        )
-        
-        help_embed.set_footer(text="Steam Lobby Helper")
-        
-        await interaction.response.send_message(embed=help_embed, ephemeral=True)
+        gid = interaction.guild_id or self.guild_id
+        embed = Embed(title=t(gid, 'lobby_help_title'), color=0x0099ff)
+        embed.add_field(name=t(gid, 'lobby_help_pc_name'), value=t(gid, 'lobby_help_pc_value'), inline=False)
+        embed.add_field(name=t(gid, 'lobby_help_mobile_name'), value=t(gid, 'lobby_help_mobile_value'), inline=False)
+        embed.add_field(name=t(gid, 'lobby_help_trouble_name'), value=t(gid, 'lobby_help_trouble_value'), inline=False)
+        await interaction.response.send_message(embed=embed, ephemeral=True)
 
     async def on_timeout(self):
-        """Удаляет кнопки после истечения таймаута"""
         for item in self.children:
             item.disabled = True
-        
-        if hasattr(self, 'message') and self.message:
+
+        if self.message:
             try:
-                await self.message.edit(view=self)
+                embeds = self.message.embeds
+                if embeds:
+                    embed = embeds[0]
+                    embed.color = 0x747f8d
+                    embed.set_footer(
+                        text=t(self.guild_id, 'lobby_expired'),
+                        icon_url=embed.footer.icon_url,
+                    )
+                    await self.message.edit(embed=embed, view=self)
+                else:
+                    await self.message.edit(view=self)
             except discord.NotFound:
                 pass
             except Exception as e:
                 print(f"Error updating lobby message on timeout: {e}")
+
 
 # === Game Autocomplete ===
 async def game_autocomplete(
@@ -1535,175 +1646,175 @@ async def common_games_handler(interaction: discord.Interaction, user: discord.M
     view = GamesView(interaction.user, [interaction.user, user], gid)
     await view.render(interaction)
 
-async def create_lobby_handler(interaction: discord.Interaction):
-    """Создает публичное объявление о лобби в канале (автоматически получает лобби)"""
-    gid = interaction.guild_id
-    
-    await interaction.response.defer(ephemeral=True)
-    
-    status_msg = await interaction.followup.send(t(gid, 'checking_profile'), ephemeral=True)
-    
-    lobby_result = await get_lobby_from_profile(interaction.user.id)
-    
-    if not lobby_result or 'error' in lobby_result:
-        error_type = lobby_result.get('error', 'unknown') if lobby_result else 'no_profile'
-        
-        if error_type == 'no_profile':
-            return await status_msg.edit(content=t(gid, 'not_verified'))
-        elif error_type == 'profile_private':
-            return await status_msg.edit(content=t(gid, 'profile_private'))
-        elif error_type == 'not_in_game':
-            return await status_msg.edit(content=t(gid, 'not_in_game'))
-        elif error_type == 'game_no_lobby':
-            game_name = lobby_result.get('game_name', 'Unknown')
-            return await status_msg.edit(
-                content=t(gid, 'game_no_lobby').replace('{game}', game_name)
-            )
-        else:
-            return await status_msg.edit(content=t(gid, 'no_lobby_found'))
-    
-    appid = lobby_result['appid']
-    game_name = lobby_result.get('game_name', 'Unknown Game')
-    lobby_link = lobby_result['full_link']
-    
-    game_info = await get_game_info_by_appid(appid)
-    icon_hash = game_info['icon_hash'] if game_info else ''
-    
-    if game_info and game_info['game_name']:
-        game_name = game_info['game_name']
-    
-    embed = Embed(
-        title=t(gid, 'lobby_title'),
-        description=t(gid, 'lobby_description', creator=interaction.user.display_name, game=game_name),
-        color=0x00d4aa
-    )
-    
-    header_url = f"https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/header.jpg"
-    embed.set_image(url=header_url)
-    
-    if icon_hash:
-        icon_url = f"https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/{appid}/{icon_hash}.jpg"
-        embed.set_thumbnail(url=icon_url)
-    
-    embed.add_field(
-        name="🎮 Game Information",
-        value=f"**Game:** {game_name}\n**Host:** {interaction.user.mention}\n**Status:** Looking for teammates!",
-        inline=False
-    )
-    
-    embed.add_field(
-        name="🔗 How to Join",
-        value=(
-            "**1.** Click the 'Join Lobby' button below\n"
-            "**2.** Or click 'Copy Link' and paste it in your browser\n"
-            "**3.** Or press Win+R, paste the link, and hit Enter"
-        ),
-        inline=False
-    )
-    
-    embed.add_field(
-        name="📎 Direct Link",
-        value=f"`{lobby_link}`",
-        inline=False
-    )
-    
-    embed.set_footer(
-        text=t(gid, 'lobby_by') + f" {interaction.user.display_name}", 
-        icon_url=interaction.user.display_avatar.url
-    )
-    embed.timestamp = utcnow()
-    
-    view = LobbyJoinView(lobby_link, gid)
-    
-    sent_message = await interaction.channel.send(embed=embed, view=view)
-    view.message = sent_message
-    
-    await status_msg.edit(content=t(gid, 'lobby_created'))
+def _lobby_error_text(gid: int, result: dict) -> str:
+    """Единое сообщение об ошибке для всех ошибок get_lobby_from_profile."""
+    error = result.get('error')
+    if error == 'no_profile':
+        return t(gid, 'not_verified')
+    if error == 'profile_private':
+        return t(gid, 'profile_private')
+    if error == 'not_in_game':
+        return t(gid, 'not_in_game')
+    if error == 'game_no_lobby':
+        return t(gid, 'game_no_lobby')
+    if error in ('api_error', 'invalid_url', 'invalid_steamid', 'player_not_found'):
+        return t(gid, 'lobby_api_error')
+    return t(gid, 'no_lobby_found')
 
-async def invite_player_handler(interaction: discord.Interaction, user: discord.Member):
-    """Отправляет личное приглашение игроку (автоматически получает лобби из профиля)"""
-    gid = interaction.guild_id
-    
-    await interaction.response.defer(ephemeral=True)
-    
-    status_msg = await interaction.followup.send(t(gid, 'checking_profile'), ephemeral=True)
-    
-    lobby_result = await get_lobby_from_profile(interaction.user.id)
-    
-    if not lobby_result or 'error' in lobby_result:
-        error_type = lobby_result.get('error', 'unknown') if lobby_result else 'no_profile'
-        
-        if error_type == 'no_profile':
-            return await status_msg.edit(content=t(gid, 'not_verified'))
-        elif error_type == 'profile_private':
-            return await status_msg.edit(content=t(gid, 'profile_private'))
-        elif error_type == 'not_in_game':
-            return await status_msg.edit(content=t(gid, 'not_in_game'))
-        elif error_type == 'game_no_lobby':
-            game_name = lobby_result.get('game_name', 'Unknown')
-            return await status_msg.edit(
-                content=t(gid, 'game_no_lobby').replace('{game}', game_name)
-            )
+
+def _check_lobby_cooldown(user_id: int) -> int:
+    """Возвращает сколько секунд осталось до следующего использования (0 - можно)."""
+    now = time.monotonic()
+    # Заодно чистим старые записи, чтобы словарь не рос бесконечно
+    for uid in [u for u, ts in _lobby_cooldowns.items() if now - ts > LOBBY_USER_COOLDOWN]:
+        _lobby_cooldowns.pop(uid, None)
+    last = _lobby_cooldowns.get(user_id)
+    if last is not None and now - last < LOBBY_USER_COOLDOWN:
+        return int(LOBBY_USER_COOLDOWN - (now - last)) + 1
+    return 0
+
+
+async def _resolve_lobby(gid: int, user_id: int, manual_link: str | None) -> dict:
+    """Лобби из ручной ссылки (если передана) либо из профиля Steam."""
+    if manual_link:
+        lobby = parse_lobby_link(manual_link)
+        if not lobby:
+            return {'error': 'invalid_link'}
+        if lobby['kind'] == 'lobby':
+            info = await get_game_info_by_appid(lobby['appid'])
+            lobby['game_name'] = info['game_name'] if info and info['game_name'] else None
         else:
-            return await status_msg.edit(content=t(gid, 'no_lobby_found'))
-    
-    appid = lobby_result['appid']
-    game_name = lobby_result.get('game_name', 'Unknown Game')
-    lobby_link = lobby_result['full_link']
-    
-    game_info = await get_game_info_by_appid(appid)
-    icon_hash = game_info['icon_hash'] if game_info else ''
-    
-    if game_info and game_info['game_name']:
-        game_name = game_info['game_name']
-    
-    embed = Embed(
-        title=t(gid, 'invite_title'),
-        description=t(gid, 'invite_description', inviter=interaction.user.display_name, game=game_name),
-        color=0x1b2838
-    )
-    
-    header_url = f"https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/header.jpg"
-    embed.set_thumbnail(url=header_url)
-    
-    embed.add_field(
-        name="📋 Lobby Information",
-        value=f"**Game:** {game_name}\n**Host:** {interaction.user.mention}",
-        inline=False
-    )
-    
-    embed.add_field(
-        name="🔗 How to Join",
-        value=(
-            "**Option 1:** Click the button below\n"
-            "**Option 2:** Copy the link and paste it in your browser\n"
-            "**Option 3:** Press Win+R, paste the link, and press Enter"
-        ),
-        inline=False
-    )
-    
-    embed.add_field(
-        name="📎 Direct Link",
-        value=f"`{lobby_link}`",
-        inline=False
-    )
-    
-    embed.set_footer(
-        text=t(gid, 'invitation_from') + f" {interaction.user.display_name}", 
-        icon_url=interaction.user.display_avatar.url
-    )
-    embed.timestamp = utcnow()
-    
-    view = LobbyJoinView(lobby_link, gid)
-    
-    try:
-        sent_message = await user.send(embed=embed, view=view)
-        view.message = sent_message
-        await status_msg.edit(content=t(gid, 'invite_sent', user=user.mention))
-    except discord.Forbidden:
-        await status_msg.edit(
-            content=f"❌ Could not send invitation to {user.mention}. They may have DMs disabled."
+            lobby.setdefault('appid', 0)
+            lobby['game_name'] = None
+        return lobby
+    return await get_lobby_from_profile(user_id)
+
+
+async def _build_lobby_embed(interaction: discord.Interaction, lobby: dict, *, invite: bool) -> Embed:
+    gid = interaction.guild_id
+    appid = lobby.get('appid') or 0
+    game_name = lobby.get('game_name') or 'Unknown Game'
+
+    icon_hash = ''
+    if appid:
+        game_info = await get_game_info_by_appid(appid)
+        if game_info:
+            icon_hash = game_info['icon_hash'] or ''
+            if game_info['game_name']:
+                game_name = game_info['game_name']
+
+    host = interaction.user
+    if invite:
+        embed = Embed(
+            title=t(gid, 'invite_title'),
+            description=t(gid, 'invite_description', inviter=host.display_name, game=game_name),
+            color=0x1b2838,
         )
+        footer = t(gid, 'invitation_from')
+    else:
+        embed = Embed(
+            title=t(gid, 'lobby_title'),
+            description=t(gid, 'lobby_description', creator=host.display_name, game=game_name),
+            color=0x00d4aa,
+        )
+        footer = t(gid, 'lobby_by')
+
+    if appid:
+        header_url = f"https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/header.jpg"
+        if invite:
+            embed.set_thumbnail(url=header_url)
+        else:
+            embed.set_image(url=header_url)
+            if icon_hash:
+                embed.set_thumbnail(
+                    url=f"https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/{appid}/{icon_hash}.jpg"
+                )
+
+    embed.add_field(
+        name=t(gid, 'lobby_info_name'),
+        value=t(gid, 'lobby_info_value', game=game_name, host=host.mention),
+        inline=False,
+    )
+    embed.add_field(name=t(gid, 'lobby_how_to_join_name'), value=t(gid, 'lobby_how_to_join_value'), inline=False)
+    # Ссылка без backticks, чтобы Discord сделал её кликабельной; копировать удобнее кнопкой Copy
+    embed.add_field(name=t(gid, 'lobby_direct_link_name'), value=lobby['full_link'], inline=False)
+
+    embed.set_footer(text=f"{footer} {host.display_name}", icon_url=host.display_avatar.url)
+    embed.timestamp = utcnow()
+    return embed
+
+
+async def _prepare_lobby(interaction: discord.Interaction, manual_link: str | None):
+    """Общая часть /create_lobby и /invite. Возвращает lobby или None (ответ пользователю уже отправлен)."""
+    gid = interaction.guild_id
+
+    remaining = _check_lobby_cooldown(interaction.user.id)
+    if remaining:
+        await interaction.response.send_message(t(gid, 'lobby_cooldown', seconds=remaining), ephemeral=True)
+        return None
+
+    await interaction.response.defer(ephemeral=True, thinking=True)
+
+    lobby = await _resolve_lobby(gid, interaction.user.id, manual_link)
+
+    if 'error' in lobby:
+        if lobby['error'] == 'invalid_link':
+            text = t(gid, 'invalid_lobby_link')
+        else:
+            text = _lobby_error_text(gid, lobby)
+        await interaction.followup.send(text, ephemeral=True)
+        return None
+
+    _lobby_cooldowns[interaction.user.id] = time.monotonic()
+    return lobby
+
+
+async def create_lobby_handler(interaction: discord.Interaction, lobby_link: str | None = None):
+    """Публичное объявление о лобби в канале."""
+    gid = interaction.guild_id
+    lobby = await _prepare_lobby(interaction, lobby_link)
+    if not lobby:
+        return
+
+    embed = await _build_lobby_embed(interaction, lobby, invite=False)
+    view = LobbyJoinView(lobby, gid)
+
+    try:
+        view.message = await interaction.channel.send(
+            embed=embed, view=view,
+            allowed_mentions=discord.AllowedMentions.none(),  # упоминание хоста без пинга
+        )
+    except (discord.Forbidden, discord.HTTPException) as e:
+        print(f"Failed to post lobby announcement: {e}")
+        return await interaction.followup.send(t(gid, 'lobby_post_failed'), ephemeral=True)
+
+    await interaction.followup.send(t(gid, 'lobby_created'), ephemeral=True)
+
+
+async def invite_player_handler(interaction: discord.Interaction, user: discord.Member, lobby_link: str | None = None):
+    """Личное приглашение в лобби через DM."""
+    gid = interaction.guild_id
+
+    if user.bot or user.id == interaction.user.id:
+        return await interaction.response.send_message(t(gid, 'invite_invalid_target'), ephemeral=True)
+
+    lobby = await _prepare_lobby(interaction, lobby_link)
+    if not lobby:
+        return
+
+    embed = await _build_lobby_embed(interaction, lobby, invite=True)
+    view = LobbyJoinView(lobby, gid)
+
+    try:
+        view.message = await user.send(embed=embed, view=view)
+    except discord.Forbidden:
+        return await interaction.followup.send(t(gid, 'invite_dm_closed', user=user.mention), ephemeral=True)
+    except discord.HTTPException as e:
+        print(f"Failed to send invite DM: {e}")
+        return await interaction.followup.send(t(gid, 'invite_dm_closed', user=user.mention), ephemeral=True)
+
+    await interaction.followup.send(t(gid, 'invite_sent', user=user.mention), ephemeral=True)
+
 
 # === Command Registration ===
 async def register_commands_for_guild(guild: discord.Guild, lang: str):
@@ -1728,13 +1839,17 @@ async def register_commands_for_guild(guild: discord.Guild, lang: str):
         await common_games_handler(interaction, user)
     
     @app_commands.command(name=t(guild.id, 'cmd_invite_player'), description=t(guild.id, 'cmd_invite_desc'))
-    @app_commands.describe(user=t(guild.id, 'cmd_invite_param_user'))
-    async def invite_player_cmd(interaction: discord.Interaction, user: discord.Member):
-        await invite_player_handler(interaction, user)
+    @app_commands.describe(
+        user=t(guild.id, 'cmd_invite_param_user'),
+        lobby_link=t(guild.id, 'cmd_invite_param_lobby'),
+    )
+    async def invite_player_cmd(interaction: discord.Interaction, user: discord.Member, lobby_link: str | None = None):
+        await invite_player_handler(interaction, user, lobby_link)
     
     @app_commands.command(name=t(guild.id, 'cmd_create_lobby'), description=t(guild.id, 'cmd_create_lobby_desc'))
-    async def create_lobby_cmd(interaction: discord.Interaction):
-        await create_lobby_handler(interaction)
+    @app_commands.describe(lobby_link=t(guild.id, 'cmd_create_lobby_param'))
+    async def create_lobby_cmd(interaction: discord.Interaction, lobby_link: str | None = None):
+        await create_lobby_handler(interaction, lobby_link)
     
     bot.tree.add_command(link_steam_cmd, guild=guild)
     bot.tree.add_command(unlink_steam_cmd, guild=guild)
