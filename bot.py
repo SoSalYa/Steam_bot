@@ -1,5 +1,7 @@
 import os
 import re
+import json
+import html
 import discord
 from discord.ext import commands, tasks
 from discord import app_commands, ui, Embed, SelectOption
@@ -10,7 +12,7 @@ import asyncio
 from datetime import datetime, timedelta, time as dtime, timezone
 from bs4 import BeautifulSoup
 import psutil
-from flask import Flask, jsonify
+from flask import Flask, jsonify, Response, abort
 from threading import Thread
 import time
 
@@ -303,6 +305,84 @@ TEXTS = {
     }
 }
 
+# === Тексты для лобби (дополняют TEXTS) ===
+LOBBY_TEXTS = {
+    'en': {
+        'not_in_game': '❌ You are not currently in a game!\n\nStart a game and create a lobby first. Also make sure **Game details** are set to **Public** in Steam: Profile → Edit Profile → Privacy Settings.',
+        'lobby_api_error': '❌ Steam is not responding right now. Please try again in a minute.',
+        'lobby_cooldown': '⏳ Please wait {seconds}s before using this command again.',
+        'lobby_post_failed': '❌ I could not post in this channel. Check my permissions (Send Messages, Embed Links).',
+        'invite_invalid_target': '❌ You can\'t invite yourself or a bot.',
+        'invite_dm_closed': '❌ Could not send the invitation to {user}. They may have DMs disabled.',
+        'lobby_expired': 'Lobby announcement expired',
+        'lobby_copy_btn': 'Copy Link',
+        'lobby_help_btn': 'Help',
+        'lobby_copy_msg': '**📋 Your link:**\n```\n{link}\n```\n• PC: press `Win+R`, paste and hit Enter\n• Or paste it into your browser address bar',
+        'lobby_help_title': '❓ How to join a Steam lobby',
+        'lobby_help_pc_name': '🖥️ PC',
+        'lobby_help_pc_value': '• Click **Join Lobby** (opens a page that launches Steam)\n• Or **Copy Link** → `Win+R` → paste → Enter',
+        'lobby_help_mobile_name': '📱 Mobile',
+        'lobby_help_mobile_value': 'Steam lobbies can only be joined from a PC. Copy the link and send it to yourself.',
+        'lobby_help_trouble_name': '⚠️ Troubleshooting',
+        'lobby_help_trouble_value': '• Steam must be running\n• You must own the game\n• The lobby may already be full or closed',
+        'lobby_info_name': '🎮 Game Information',
+        'lobby_info_value': '**Game:** {game}\n**Host:** {host}',
+        'lobby_how_to_join_name': '🔗 How to Join',
+        'lobby_how_to_join_value': '**1.** Click **Join Lobby** below\n**2.** Or press **Copy Link**, then `Win+R` → paste → Enter',
+        'lobby_direct_link_name': '📎 Direct Link',
+    },
+    'ru': {
+        'not_in_game': '❌ Вы сейчас не в игре!\n\nЗапустите игру и создайте лобби. Также проверьте, что **Игровые данные** открыты (**Публичные**) в Steam: Профиль → Редактировать профиль → Настройки приватности.',
+        'lobby_api_error': '❌ Steam сейчас не отвечает. Попробуйте ещё раз через минуту.',
+        'lobby_cooldown': '⏳ Подождите {seconds} сек. перед повторным использованием команды.',
+        'lobby_post_failed': '❌ Не удалось отправить сообщение в этот канал. Проверьте мои права (отправка сообщений, встраивание ссылок).',
+        'invite_invalid_target': '❌ Нельзя пригласить самого себя или бота.',
+        'invite_dm_closed': '❌ Не удалось отправить приглашение {user}. Возможно, у игрока закрыты личные сообщения.',
+        'lobby_expired': 'Объявление о лобби устарело',
+        'lobby_copy_btn': 'Копировать ссылку',
+        'lobby_help_btn': 'Помощь',
+        'lobby_copy_msg': '**📋 Ваша ссылка:**\n```\n{link}\n```\n• ПК: нажмите `Win+R`, вставьте ссылку и Enter\n• Или вставьте её в адресную строку браузера',
+        'lobby_help_title': '❓ Как зайти в лобби Steam',
+        'lobby_help_pc_name': '🖥️ ПК',
+        'lobby_help_pc_value': '• Нажмите **Присоединиться к лобби** (откроется страница, которая запустит Steam)\n• Или **Копировать ссылку** → `Win+R` → вставить → Enter',
+        'lobby_help_mobile_name': '📱 Телефон',
+        'lobby_help_mobile_value': 'В лобби Steam можно зайти только с ПК. Скопируйте ссылку и отправьте её себе.',
+        'lobby_help_trouble_name': '⚠️ Если не работает',
+        'lobby_help_trouble_value': '• Steam должен быть запущен\n• У вас должна быть эта игра\n• Лобби могло заполниться или закрыться',
+        'lobby_info_name': '🎮 Информация об игре',
+        'lobby_info_value': '**Игра:** {game}\n**Хост:** {host}',
+        'lobby_how_to_join_name': '🔗 Как присоединиться',
+        'lobby_how_to_join_value': '**1.** Нажмите **Присоединиться к лобби** ниже\n**2.** Или **Копировать ссылку**, затем `Win+R` → вставить → Enter',
+        'lobby_direct_link_name': '📎 Прямая ссылка',
+    },
+    'ua': {
+        'not_in_game': '❌ Ви зараз не в грі!\n\nЗапустіть гру і створіть лобі. Також перевірте, що **Ігрові дані** відкриті (**Публічні**) в Steam: Профіль → Редагувати профіль → Налаштування приватності.',
+        'lobby_api_error': '❌ Steam зараз не відповідає. Спробуйте ще раз за хвилину.',
+        'lobby_cooldown': '⏳ Зачекайте {seconds} сек. перед повторним використанням команди.',
+        'lobby_post_failed': '❌ Не вдалося надіслати повідомлення в цей канал. Перевірте мої права (надсилання повідомлень, вбудовування посилань).',
+        'invite_invalid_target': '❌ Не можна запросити себе або бота.',
+        'invite_dm_closed': '❌ Не вдалося надіслати запрошення {user}. Можливо, у гравця закриті особисті повідомлення.',
+        'lobby_expired': 'Оголошення про лобі застаріло',
+        'lobby_copy_btn': 'Копіювати посилання',
+        'lobby_help_btn': 'Допомога',
+        'lobby_copy_msg': '**📋 Ваше посилання:**\n```\n{link}\n```\n• ПК: натисніть `Win+R`, вставте посилання і Enter\n• Або вставте його в адресний рядок браузера',
+        'lobby_help_title': '❓ Як зайти в лобі Steam',
+        'lobby_help_pc_name': '🖥️ ПК',
+        'lobby_help_pc_value': '• Натисніть **Приєднатися до лобі** (відкриється сторінка, яка запустить Steam)\n• Або **Копіювати посилання** → `Win+R` → вставити → Enter',
+        'lobby_help_mobile_name': '📱 Телефон',
+        'lobby_help_mobile_value': 'До лобі Steam можна приєднатися лише з ПК. Скопіюйте посилання і надішліть собі.',
+        'lobby_help_trouble_name': '⚠️ Якщо не працює',
+        'lobby_help_trouble_value': '• Steam має бути запущений\n• У вас має бути ця гра\n• Лобі могло заповнитися або закритися',
+        'lobby_info_name': '🎮 Інформація про гру',
+        'lobby_info_value': '**Гра:** {game}\n**Хост:** {host}',
+        'lobby_how_to_join_name': '🔗 Як приєднатися',
+        'lobby_how_to_join_value': '**1.** Натисніть **Приєднатися до лобі** нижче\n**2.** Або **Копіювати посилання**, потім `Win+R` → вставити → Enter',
+        'lobby_direct_link_name': '📎 Пряме посилання',
+    },
+}
+for _lang, _texts in LOBBY_TEXTS.items():
+    TEXTS[_lang].update(_texts)
+
 # === Intents ===
 INTENTS = discord.Intents.default()
 INTENTS.members = True
@@ -337,6 +417,49 @@ def health():
         'status': 'healthy' if bot_ready else 'starting',
         'uptime': time.time()
     })
+
+# === Redirect-страницы для steam:// (Discord не принимает steam:// в link-кнопках) ===
+_REDIRECT_PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Opening Steam…</title>
+<style>
+body{{font-family:system-ui,sans-serif;background:#1b2838;color:#c7d5e0;display:flex;
+align-items:center;justify-content:center;min-height:100vh;margin:0;text-align:center}}
+a.btn{{display:inline-block;margin-top:16px;padding:12px 24px;background:#66c0f4;color:#1b2838;
+border-radius:4px;text-decoration:none;font-weight:600}}
+code{{display:block;margin-top:16px;color:#8f98a0;word-break:break-all}}
+</style></head>
+<body><div>
+<h2>Opening Steam…</h2>
+<p>If nothing happens, make sure Steam is running and click the button.</p>
+<a class="btn" href="{link}">Join</a>
+<code>{link}</code>
+</div>
+<script>setTimeout(function(){{ window.location.href = {link_js}; }}, 300);</script>
+</body></html>"""
+
+
+def _redirect_page(steam_link: str) -> Response:
+    page = _REDIRECT_PAGE.format(link=html.escape(steam_link, quote=True), link_js=json.dumps(steam_link))
+    resp = Response(page, mimetype='text/html')
+    resp.headers['Cache-Control'] = 'no-store'
+    resp.headers['X-Robots-Tag'] = 'noindex'
+    return resp
+
+
+@app.route('/join/<int:appid>/<int:lobby_id>/<int:steam_id>')
+def join_lobby_redirect(appid: int, lobby_id: int, steam_id: int):
+    return _redirect_page(f'steam://joinlobby/{appid}/{lobby_id}/{steam_id}')
+
+
+@app.route('/connect/<addr>')
+def connect_server_redirect(addr: str):
+    if not re.fullmatch(r'(?:\d{1,3}\.){3}\d{1,3}:\d{1,5}', addr):
+        abort(400)
+    return _redirect_page(f'steam://connect/{addr}')
+
 
 def run_flask():
     app.run(host='0.0.0.0', port=PORT)
@@ -530,116 +653,162 @@ async def get_game_info_by_appid(appid: int):
             LIMIT 1
         ''', appid)
 
-def parse_lobby_link(lobby_link: str) -> dict | None:
-    """Парсит Steam lobby ссылку и извлекает appid, lobby_id, steam_id"""
-    pattern = r'steam://joinlobby/(\d+)/(\d+)/(\d+)'
-    match = re.match(pattern, lobby_link.strip())
-    
-    if match:
+# === Steam Lobby ===
+LOBBY_LINK_RE = re.compile(r'steam://joinlobby/(\d+)/(\d+)/(\d+)')
+CONNECT_LINK_RE = re.compile(r'steam://connect/((?:\d{1,3}\.){3}\d{1,3}:\d{1,5})')
+INVALID_SERVER_ADDRS = {'', '0.0.0.0:0'}
+
+LOBBY_USER_COOLDOWN = 30      # секунд между /create_lobby и /invite у одного пользователя
+LOBBY_CACHE_TTL = 15          # секунд кэша ответа Steam API (защита от спама командами)
+_lobby_cooldowns: Dict[int, float] = {}
+_lobby_cache: Dict[int, tuple] = {}
+
+# Публичный базовый URL бота (нужен для кнопки "Join Lobby": Discord не принимает steam:// в link-кнопках).
+# На Render подставляется автоматически через RENDER_EXTERNAL_URL.
+PUBLIC_BASE_URL = (os.getenv('PUBLIC_BASE_URL') or os.getenv('RENDER_EXTERNAL_URL') or '').rstrip('/')
+
+
+def parse_lobby_link(link: str) -> dict | None:
+    """Разбирает steam://joinlobby/APPID/LOBBYID/STEAMID или steam://connect/IP:PORT."""
+    link = (link or '').strip()
+
+    m = LOBBY_LINK_RE.fullmatch(link)
+    if m:
         return {
-            'appid': int(match.group(1)),
-            'lobby_id': match.group(2),
-            'steam_id': match.group(3),
-            'full_link': lobby_link.strip()
+            'kind': 'lobby',
+            'appid': int(m.group(1)),
+            'lobby_id': m.group(2),
+            'steam_id': m.group(3),
+            'full_link': link,
         }
+
+    m = CONNECT_LINK_RE.fullmatch(link)
+    if m:
+        return {'kind': 'connect', 'address': m.group(1), 'full_link': link}
+
     return None
 
-async def get_lobby_from_profile(discord_id: int) -> dict | None:
-    """Получает активное лобби из профиля Steam пользователя"""
+
+def web_join_url(lobby: dict) -> str | None:
+    """HTTPS-ссылка на страницу-редирект бота, которая откроет steam:// (для link-кнопки Discord)."""
+    if not PUBLIC_BASE_URL:
+        return None
+    if lobby.get('kind') == 'lobby':
+        return f"{PUBLIC_BASE_URL}/join/{lobby['appid']}/{lobby['lobby_id']}/{lobby['steam_id']}"
+    if lobby.get('kind') == 'connect':
+        return f"{PUBLIC_BASE_URL}/connect/{lobby['address']}"
+    return None
+
+
+_steamid_cache: Dict[int, str] = {}
+
+
+def _lobby_from_player(player: dict) -> dict:
+    """Строит результат лобби из записи GetPlayerSummaries (общая логика для команд и автослежения)."""
+    if player.get('communityvisibilitystate') != 3:
+        return {'error': 'profile_private'}
+
+    if 'gameid' not in player:
+        # Тот же ответ, если "Game details" скрыты в настройках приватности
+        return {'error': 'not_in_game'}
+
+    steamid = str(player['steamid'])
+    appid = int(player['gameid'])
+    game_name = player.get('gameextrainfo') or 'Unknown Game'
+    lobby_sid = str(player.get('lobbysteamid') or '0')
+    server_addr = player.get('gameserverip') or ''
+
+    if lobby_sid != '0':
+        return {
+            'kind': 'lobby',
+            'appid': appid,
+            'lobby_id': lobby_sid,
+            'steam_id': steamid,
+            'full_link': f'steam://joinlobby/{appid}/{lobby_sid}/{steamid}',
+            'game_name': game_name,
+        }
+    if server_addr not in INVALID_SERVER_ADDRS and CONNECT_LINK_RE.fullmatch(f'steam://connect/{server_addr}'):
+        return {
+            'kind': 'connect',
+            'appid': appid,
+            'address': server_addr,
+            'full_link': f'steam://connect/{server_addr}',
+            'game_name': game_name,
+        }
+    return {'error': 'game_no_lobby', 'game_name': game_name, 'appid': appid}
+
+
+async def get_steamid_for_user(discord_id: int) -> str | None:
+    """SteamID64 привязанного профиля (кэшируется, чтобы не дёргать ResolveVanityURL каждый раз)."""
+    if discord_id in _steamid_cache:
+        return _steamid_cache[discord_id]
+    profile = await get_profile(discord_id)
+    if not profile:
+        return None
+    ident = parse_steam_url(profile['steam_url'])
+    if not ident:
+        return None
+    steamid = await resolve_steamid(ident)
+    if steamid:
+        _steamid_cache[discord_id] = steamid
+    return steamid
+
+
+async def fetch_player_summaries(steamids: List[str]) -> Dict[str, dict]:
+    """GetPlayerSummaries пачками по 100 steamid. Возвращает {steamid: player}."""
+    result: Dict[str, dict] = {}
+    timeout = aiohttp.ClientTimeout(total=15)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        for k in range(0, len(steamids), 100):
+            chunk = steamids[k:k + 100]
+            async with session.get(
+                'https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/',
+                params={'key': STEAM_API_KEY, 'steamids': ','.join(chunk)},
+            ) as resp:
+                if resp.status != 200:
+                    raise aiohttp.ClientError(f'Steam API status {resp.status}')
+                data = await resp.json()
+            for p in data.get('response', {}).get('players', []):
+                result[str(p['steamid'])] = p
+    return result
+
+
+async def get_lobby_from_profile(discord_id: int) -> dict:
+    """
+    Автоматически получает ссылку на лобби/сервер текущей игры пользователя через Steam Web API.
+
+    GetPlayerSummaries возвращает:
+      * lobbysteamid  - ID лобби, в котором сидит игрок (если игра его публикует);
+      * gameserverip  - ip:port сервера, на котором играет игрок.
+    """
+    now = time.monotonic()
+    cached = _lobby_cache.get(discord_id)
+    if cached and now - cached[0] < LOBBY_CACHE_TTL:
+        return cached[1]
+
     profile = await get_profile(discord_id)
     if not profile:
         return {'error': 'no_profile'}
-    
-    steam_url = profile['steam_url']
-    ident = parse_steam_url(steam_url)
-    if not ident:
+    if not parse_steam_url(profile['steam_url']):
         return {'error': 'invalid_url'}
-    
-    steamid = await resolve_steamid(ident)
-    if not steamid:
-        return {'error': 'invalid_steamid'}
-    
-    async with aiohttp.ClientSession() as session:
-        async with session.get(
-            'https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/',
-            params={'key': STEAM_API_KEY, 'steamids': steamid}
-        ) as resp:
-            if not resp.ok:
-                return {'error': 'api_error'}
-            
-            data = await resp.json()
-            players = data.get('response', {}).get('players', [])
-            
-            if not players:
-                return {'error': 'player_not_found'}
-            
-            player = players[0]
-            
-            if player.get('communityvisibilitystate') != 3:
-                return {'error': 'profile_private'}
-            
-            if 'gameid' not in player:
-                return {'error': 'not_in_game'}
-            
-            appid = int(player['gameid'])
-            game_name = player.get('gameextrainfo', 'Unknown Game')
-        
-        try:
-            async with session.get(steam_url, timeout=aiohttp.ClientTimeout(total=10)) as resp:
-                if resp.ok:
-                    html = await resp.text()
-                    
-                    lobby_pattern = r'steam://joinlobby/(\d+)/(\d+)/(\d+)'
-                    match = re.search(lobby_pattern, html)
-                    
-                    if match:
-                        lobby_appid = int(match.group(1))
-                        lobby_id = match.group(2)
-                        lobby_steamid = match.group(3)
-                        
-                        if lobby_appid == appid:
-                            return {
-                                'appid': appid,
-                                'lobby_id': lobby_id,
-                                'steam_id': lobby_steamid,
-                                'full_link': f'steam://joinlobby/{appid}/{lobby_id}/{lobby_steamid}',
-                                'game_name': game_name
-                            }
-        except Exception as e:
-            print(f"Error parsing profile for lobby: {e}")
-        
-        try:
-            async with session.get(
-                f'https://steamcommunity.com/profiles/{steamid}',
-                timeout=aiohttp.ClientTimeout(total=10)
-            ) as resp:
-                if resp.ok:
-                    html = await resp.text()
-                    
-                    js_pattern = r'g_rgProfileData\s*=\s*({[^;]+});'
-                    js_match = re.search(js_pattern, html)
-                    
-                    if js_match:
-                        try:
-                            import json
-                            profile_data = json.loads(js_match.group(1))
-                            
-                            if 'rich_presence' in profile_data:
-                                rp = profile_data['rich_presence']
-                                if 'steam_display' in rp and 'joinable' in rp.get('steam_display', '').lower():
-                                    return {
-                                        'appid': appid,
-                                        'lobby_id': '0',
-                                        'steam_id': steamid,
-                                        'full_link': f'steam://joinlobby/{appid}/0/{steamid}',
-                                        'game_name': game_name
-                                    }
-                        except:
-                            pass
-        except Exception as e:
-            print(f"Error getting rich presence: {e}")
-        
-        return {'error': 'game_no_lobby', 'game_name': game_name, 'appid': appid}
+
+    try:
+        steamid = await get_steamid_for_user(discord_id)
+        if not steamid:
+            return {'error': 'invalid_steamid'}
+        players = await fetch_player_summaries([steamid])
+    except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+        print(f"Steam API error while fetching lobby: {e}")
+        return {'error': 'api_error'}
+
+    player = players.get(steamid)
+    if not player:
+        return {'error': 'player_not_found'}
+
+    result = _lobby_from_player(player)
+    if 'error' not in result:
+        _lobby_cache[discord_id] = (now, result)  # ошибки не кэшируем: лобби могли только что создать
+    return result
 
 async def set_server_lang(guild_id: int, lang: str):
     server_langs[guild_id] = lang
@@ -651,210 +820,252 @@ async def set_server_lang(guild_id: int, lang: str):
         ''', guild_id, lang)
 
 # === Steam Discount API Functions ===
-async def get_featured_games() -> List[Dict]:
-    """Получает список featured игр через Steam API"""
-    url = 'https://store.steampowered.com/api/featured/'
-    
-    try:
-        async with aiohttp.ClientSession() as session:
-            async with session.get(url, timeout=aiohttp.ClientTimeout(total=30)) as resp:
-                if resp.status == 200:
-                    data = await resp.json()
-                    return data.get('specials', {}).get('items', [])
-    except Exception as e:
-        print(f"Error fetching featured games: {e}")
-    
-    return []
+STORE_HEADERS = {'User-Agent': 'Mozilla/5.0 (compatible; SteamDiscordBot/1.0)', 'Accept-Language': 'en-US,en;q=0.9'}
+STORE_PARAMS = {'cc': 'us', 'l': 'english'}
+ALLOWED_PROMO_TYPES = {'game', 'dlc'}   # демо, саундтреки, видео и т.п. не интересуют
+DISCOUNT_CHECK_INTERVAL_MIN = 30        # раньше было 6 часов - короткие акции пропускались
+MAX_DETAIL_CHECKS = 80                  # потолок запросов appdetails за один проход
+SEARCH_PAGE_SIZE = 100
+SEARCH_MAX_PAGES = 3
+UNKNOWN_END_DEDUP_DAYS = 7              # сколько помнить игру, если Steam не сказал, когда акция кончится
 
-async def get_featured_categories() -> List[Dict]:
-    """Получает игры из featured categories (где часто бывают 100% скидки)"""
-    url = 'https://store.steampowered.com/api/featuredcategories/'
-    
-    try:
-        async with aiohttp.ClientSession() as session:
-            async with session.get(url, timeout=aiohttp.ClientTimeout(total=30)) as resp:
-                if resp.status == 200:
-                    data = await resp.json()
-                    games = []
-                    
-                    # Проверяем разные категории
-                    for category in ['specials', 'coming_soon', 'top_sellers', 'new_releases']:
-                        if category in data:
-                            items = data[category].get('items', [])
-                            games.extend(items)
-                    
-                    return games
-    except Exception as e:
-        print(f"Error fetching featured categories: {e}")
-    
-    return []
 
-async def search_free_weekend_games() -> List[Dict]:
-    """Ищет игры с бесплатными выходными через поиск Steam"""
-    search_url = 'https://store.steampowered.com/search/results/'
-    params = {
-        'query': '',
-        'start': 0,
-        'count': 50,
-        'dynamic_data': '',
-        'sort_by': '_ASC',
-        'maxprice': 'free',
-        'specials': 1,
-        'snr': '1_7_7_230_7',
-        'infinite': 1
-    }
-    
-    try:
-        async with aiohttp.ClientSession() as session:
-            async with session.get(search_url, params=params, timeout=aiohttp.ClientTimeout(total=30)) as resp:
+async def _get_json(session: aiohttp.ClientSession, url: str, params: dict | None = None, retries: int = 2):
+    """GET с повторами при 429/5xx и сетевых сбоях. Возвращает JSON или None."""
+    for attempt in range(retries + 1):
+        try:
+            async with session.get(url, params=params) as resp:
                 if resp.status == 200:
-                    data = await resp.json()
-                    results = data.get('results_html', '')
-                    
-                    if not results:
-                        return []
-                    
-                    # Парсим HTML результатов поиска
-                    soup = BeautifulSoup(results, 'html.parser')
-                    games = []
-                    
-                    for item in soup.select('a[data-ds-appid]'):
-                        try:
-                            appid = int(item.get('data-ds-appid', 0))
-                            
-                            # Проверяем наличие скидки
-                            discount_elem = item.select_one('.discount_pct')
-                            if discount_elem and '-100%' in discount_elem.text:
-                                games.append({'id': appid})
-                        except:
-                            continue
-                    
-                    return games
-    except Exception as e:
-        print(f"Error searching free weekend games: {e}")
-    
-    return []
-
-async def get_app_details(appid: int) -> Dict:
-    """Получает детальную информацию об игре"""
-    url = f'https://store.steampowered.com/api/appdetails?appids={appid}&cc=us&l=english'
-    
-    try:
-        async with aiohttp.ClientSession() as session:
-            async with session.get(url, timeout=aiohttp.ClientTimeout(total=10)) as resp:
-                if resp.status == 200:
-                    data = await resp.json()
-                    if str(appid) in data and data[str(appid)].get('success'):
-                        game_data = data[str(appid)].get('data', {})
-                        
-                        # Пытаемся получить дату окончания акции
-                        release_date = game_data.get('release_date', {})
-                        
-                        return game_data
-    except Exception as e:
-        print(f"Error fetching app {appid} details: {e}")
-    
-    return {}
-
-async def get_promo_end_time(appid: int) -> int | None:
-    """Получает Unix timestamp окончания акции для игры"""
-    url = f'https://store.steampowered.com/api/appdetails?appids={appid}&filters=price_overview'
-    
-    try:
-        async with aiohttp.ClientSession() as session:
-            async with session.get(url, timeout=aiohttp.ClientTimeout(total=10)) as resp:
-                if resp.status == 200:
-                    data = await resp.json()
-                    if str(appid) in data and data[str(appid)].get('success'):
-                        price_data = data[str(appid)].get('data', {}).get('price_overview', {})
-                        # Некоторые акции имеют поле discount_expiration
-                        return price_data.get('discount_expiration')
-    except Exception as e:
-        print(f"Error fetching promo end time for {appid}: {e}")
-    
+                    return await resp.json(content_type=None)
+                if resp.status in (429, 500, 502, 503, 504):
+                    await asyncio.sleep(2 * (attempt + 1))
+                    continue
+                print(f"HTTP {resp.status} for {url}")
+                return None
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as e:
+            print(f"Request error for {url}: {e}")
+            await asyncio.sleep(1 + attempt)
     return None
 
+
+def _is_free_promo_item(item: dict) -> bool:
+    """Элемент из featured/featuredcategories: цена сейчас 0, хотя раньше была больше."""
+    if item.get('discount_percent') == 100:
+        return True
+    return item.get('final_price') == 0 and (item.get('original_price') or 0) > 0
+
+
+async def get_featured_candidates(session: aiohttp.ClientSession) -> set:
+    """appid кандидатов из витрины Steam. Проверяем только то, что уже выглядит как 100% скидка."""
+    candidates = set()
+    featured = await _get_json(session, 'https://store.steampowered.com/api/featured/', STORE_PARAMS)
+    categories = await _get_json(session, 'https://store.steampowered.com/api/featuredcategories/', STORE_PARAMS)
+
+    items = list((featured or {}).get('specials', {}).get('items', []))
+    for cat in ('specials', 'top_sellers', 'new_releases', 'coming_soon'):
+        items.extend(((categories or {}).get(cat) or {}).get('items', []))
+
+    for item in items:
+        if item.get('id') and _is_free_promo_item(item):
+            candidates.add(int(item['id']))
+    return candidates
+
+
+async def search_free_promo_candidates(session: aiohttp.ClientSession) -> set:
+    """Поиск магазина: игры со скидкой, у которых итоговая цена - Free. Самый полный источник."""
+    candidates = set()
+    for page in range(SEARCH_MAX_PAGES):
+        data = await _get_json(session, 'https://store.steampowered.com/search/results/', {
+            **STORE_PARAMS,
+            'query': '',
+            'start': page * SEARCH_PAGE_SIZE,
+            'count': SEARCH_PAGE_SIZE,
+            'specials': 1,
+            'maxprice': 'free',
+            'infinite': 1,
+        })
+        if not data:
+            break
+
+        soup = BeautifulSoup(data.get('results_html', ''), 'html.parser')
+        found_on_page = 0
+        for row in soup.select('a[data-ds-appid]'):
+            found_on_page += 1
+            pct = row.select_one('.discount_pct')
+            if not pct or '-100%' not in pct.get_text():
+                continue
+            # У бандлов data-ds-appid содержит список через запятую - отдельные игры не трогаем
+            raw = (row.get('data-ds-appid') or '').strip()
+            if raw.isdigit():
+                candidates.add(int(raw))
+
+        total = int(data.get('total_count') or 0)
+        if found_on_page == 0 or (page + 1) * SEARCH_PAGE_SIZE >= total:
+            break
+    return candidates
+
+
+async def get_app_details(session: aiohttp.ClientSession, appid: int) -> dict:
+    data = await _get_json(session, 'https://store.steampowered.com/api/appdetails',
+                           {**STORE_PARAMS, 'appids': appid})
+    entry = (data or {}).get(str(appid)) or {}
+    return entry.get('data', {}) if entry.get('success') else {}
+
+
+async def get_promo_end_times(session: aiohttp.ClientSession, appids: List[int]) -> Dict[int, int]:
+    """
+    Время окончания акции (unix) одним запросом через IStoreBrowseService.
+    Best-effort: если Steam поменяет формат ответа, просто вернём пустой словарь.
+    """
+    if not appids:
+        return {}
+    payload = {
+        'ids': [{'appid': a} for a in appids],
+        'context': {'language': 'english', 'country_code': 'US'},
+        'data_request': {},
+    }
+    data = await _get_json(session, 'https://api.steampowered.com/IStoreBrowseService/GetItems/v1',
+                           {'input_json': json.dumps(payload)})
+    result: Dict[int, int] = {}
+    try:
+        for item in (data or {}).get('response', {}).get('store_items', []):
+            option = item.get('best_purchase_option') or {}
+            for disc in option.get('active_discounts') or []:
+                end = disc.get('discount_end_date')
+                if end:
+                    result[int(item['appid'])] = int(end)
+    except (KeyError, TypeError, ValueError) as e:
+        print(f"Unexpected GetItems format: {e}")
+    return result
+
+
 async def check_free_promotions() -> List[Dict]:
-    """Проверяет игры со 100% скидкой (временно бесплатные)"""
-    print("Checking multiple sources for 100% discounts...")
-    
-    all_games = []
-    checked_appids = set()
-    
-    # Источник 1: Featured games
-    print("  - Checking featured games...")
-    featured = await get_featured_games()
-    all_games.extend(featured)
-    
-    # Источник 2: Featured categories
-    print("  - Checking featured categories...")
-    categories = await get_featured_categories()
-    all_games.extend(categories)
-    
-    # Источник 3: Поиск по бесплатным играм со скидками
-    print("  - Checking search results...")
-    search_results = await search_free_weekend_games()
-    all_games.extend(search_results)
-    
-    print(f"  - Total games found: {len(all_games)}")
-    
-    free_games = []
-    
-    for game in all_games:
-        appid = game.get('id')
-        if not appid or appid in checked_appids:
-            continue
-        
-        checked_appids.add(appid)
-        
-        # Проверяем скидку из данных поиска (если есть)
-        discount_percent = game.get('discount_percent', 0)
-        
-        # Если скидка 100% или нужно проверить детали
-        if discount_percent == 100 or discount_percent == 0:
-            print(f"  - Checking details for appid {appid}...")
-            details = await get_app_details(appid)
-            
-            if details:
-                price_overview = details.get('price_overview', {})
-                
-                # Проверяем наличие информации о цене
-                if price_overview:
-                    final_price = price_overview.get('final', 0)
-                    initial_price = price_overview.get('initial', 0)
-                    discount = price_overview.get('discount_percent', 0)
-                    
-                    # КЛЮЧЕВОЕ ИЗМЕНЕНИЕ: Игра временно бесплатна если:
-                    # 1. Скидка 100% ИЛИ
-                    # 2. Финальная цена 0, но изначальная цена > 0
-                    if discount == 100 or (final_price == 0 and initial_price > 0):
-                        game_name = details.get('name', 'Unknown')
-                        
-                        # ВАЖНО: Проверяем что это не постоянно F2P игра
-                        # F2P игры обычно НЕ имеют initial_price или он равен 0
-                        if initial_price > 0:
-                            print(f"  ✓ Found 100% discount: {game_name} (was ${initial_price/100:.2f})")
-                            
-                            # Получаем время окончания акции
-                            promo_end = await get_promo_end_time(appid)
-                            
-                            free_games.append({
-                                'appid': appid,
-                                'name': game_name,
-                                'original_price': initial_price / 100,
-                                'header_image': details.get('header_image', ''),
-                                'short_description': details.get('short_description', ''),
-                                'url': f"https://store.steampowered.com/app/{appid}",
-                                'promo_end': promo_end  # Unix timestamp или None
-                            })
-                        else:
-                            print(f"  ⊘ Skipped {game_name} - F2P game (no original price)")
-            
-            # Задержка между запросами к API
-            await asyncio.sleep(1.5)
-    
-    print(f"  ✓ Total 100% discount games found: {len(free_games)}")
+    """Находит игры/DLC, которые прямо сейчас раздают бесплатно (скидка 100%, раньше платные)."""
+    timeout = aiohttp.ClientTimeout(total=30)
+    async with aiohttp.ClientSession(timeout=timeout, headers=STORE_HEADERS) as session:
+        featured, searched = await asyncio.gather(
+            get_featured_candidates(session),
+            search_free_promo_candidates(session),
+        )
+        candidates = sorted(featured | searched)[:MAX_DETAIL_CHECKS]
+        print(f"Discount check: {len(featured)} from featured, {len(searched)} from search, "
+              f"verifying {len(candidates)}")
+
+        sem = asyncio.Semaphore(3)  # appdetails быстро режет по лимиту
+
+        async def verify(appid: int):
+            async with sem:
+                details = await get_app_details(session, appid)
+                await asyncio.sleep(0.5)
+                return appid, details
+
+        checked = await asyncio.gather(*(verify(a) for a in candidates))
+
+        free_games: List[Dict] = []
+        for appid, details in checked:
+            price = details.get('price_overview') or {}
+            initial = price.get('initial', 0)
+            final = price.get('final', 0)
+            if not details or initial <= 0:
+                continue  # нет цены или постоянно free-to-play
+            if details.get('type') not in ALLOWED_PROMO_TYPES:
+                continue
+            if price.get('discount_percent') != 100 and final != 0:
+                continue
+            free_games.append({
+                'appid': appid,
+                'name': details.get('name', 'Unknown'),
+                'type': details.get('type', 'game'),
+                'original_price': initial / 100,
+                'header_image': details.get('header_image', ''),
+                'short_description': details.get('short_description', ''),
+                'url': f"https://store.steampowered.com/app/{appid}",
+                'promo_end': None,
+            })
+
+        if free_games:
+            ends = await get_promo_end_times(session, [g['appid'] for g in free_games])
+            for g in free_games:
+                g['promo_end'] = ends.get(g['appid'])
+
+    print(f"✓ Free promotions found: {len(free_games)}")
     return free_games
+
+
+def build_discount_embed(game: Dict) -> Embed:
+    parts = [
+        f"**[{game['name']}]({game['url']})**\n",
+        f"💵 Regular Price: **${game['original_price']:.2f}**",
+        "✨ Now: **FREE**\n",
+    ]
+    promo_end = game.get('promo_end')
+    if promo_end:
+        parts.append(f"⏰ **Offer ends:** <t:{promo_end}:F> (<t:{promo_end}:R>)")
+    else:
+        parts.append("⏰ **Limited Time Offer - Claim it now!**")
+
+    desc = (game.get('short_description') or '').strip()
+    if desc:
+        parts.append("\n" + (desc[:200] + '...' if len(desc) > 200 else desc))
+
+    title = "🎉 FREE TO KEEP - 100% OFF! [STEAM]" + (" • DLC" if game.get('type') == 'dlc' else "")
+    embed = Embed(title=title, description="\n".join(parts), color=0x1b2838)
+    if game.get('header_image'):
+        embed.set_image(url=game['header_image'])
+    embed.set_thumbnail(url="https://upload.wikimedia.org/wikipedia/commons/thumb/8/83/Steam_icon_logo.svg/512px-Steam_icon_logo.svg.png")
+    embed.set_footer(text="Steam 100% Discount Alert • Click title to claim!")
+    embed.timestamp = utcnow()
+    return embed
+
+
+async def get_discount_channel():
+    if DISCOUNT_CHANNEL_ID <= 0:
+        return None
+    ch = bot.get_channel(DISCOUNT_CHANNEL_ID)
+    if ch:
+        return ch
+    try:
+        return await bot.fetch_channel(DISCOUNT_CHANNEL_ID)
+    except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+        return None
+
+
+async def run_discount_check(ch=None) -> tuple:
+    """Один проход: ищем раздачи и (если задан канал) публикуем новые. Возвращает (найдено, отправлено)."""
+    free_games = await check_free_promotions()
+    if not free_games or ch is None:
+        return free_games, 0
+
+    async with db_pool.acquire() as conn:
+        # Забываем давно закончившиеся акции, чтобы игра, раздаваемая повторно, снова попала в оповещения
+        await conn.execute("DELETE FROM sent_sales WHERE discount_end < (NOW() AT TIME ZONE 'UTC') - interval '1 day'")
+        existing = {r['game_link'] for r in await conn.fetch('SELECT game_link FROM sent_sales')}
+
+    sent = 0
+    for game in free_games:
+        if game['url'] in existing:
+            continue
+        try:
+            await ch.send(embed=build_discount_embed(game))
+        except (discord.Forbidden, discord.HTTPException) as e:
+            print(f"Error sending discount alert for {game['name']}: {e}")
+            continue  # не записываем в sent_sales - попробуем в следующий проход
+
+        end_ts = float(game['promo_end']) if game.get('promo_end') else None
+        async with db_pool.acquire() as conn:
+            await conn.execute('''
+                INSERT INTO sent_sales (game_link, discount_end)
+                VALUES ($1, COALESCE(
+                    to_timestamp($2::double precision) AT TIME ZONE 'UTC',
+                    (NOW() AT TIME ZONE 'UTC') + make_interval(days => $3::int)
+                ))
+                ON CONFLICT (game_link) DO UPDATE SET discount_end = EXCLUDED.discount_end
+            ''', game['url'], end_ts, UNKNOWN_END_DEDUP_DAYS)
+        sent += 1
+        print(f"✓ Sent alert for: {game['name']}")
+        await asyncio.sleep(2)
+
+    return free_games, sent
 
 # === Views and UI Components ===
 class LanguageView(ui.View):
@@ -1214,108 +1425,77 @@ class GamesView(ui.View):
         PAGINATION_VIEWS[self.message.id] = self
 
 class LobbyJoinView(ui.View):
-    """View с кнопкой для присоединения к лобби через steam:// протокол"""
-    def __init__(self, lobby_link: str, guild_id: int, timeout: int = 900):
+    """Кнопки под объявлением о лобби: Join (через HTTPS-редирект), Copy Link, Help."""
+
+    def __init__(self, lobby: dict, guild_id: int, timeout: int = 900):
         super().__init__(timeout=timeout)
-        self.lobby_link = lobby_link
+        self.lobby = lobby
+        self.lobby_link = lobby['full_link']
         self.guild_id = guild_id
-        
-        join_button = ui.Button(
-            label="🎮 Join Lobby",
-            style=discord.ButtonStyle.link,
-            url=lobby_link,
-            emoji="🎮"
-        )
-        self.add_item(join_button)
-        
+        self.message: discord.Message | None = None
+
+        # Discord не принимает steam:// в link-кнопках, поэтому ведём через HTTPS-страницу бота
+        web_url = web_join_url(lobby)
+        if web_url:
+            self.add_item(ui.Button(
+                label=t(guild_id, 'join_button'),
+                style=discord.ButtonStyle.link,
+                url=web_url,
+            ))
+
         copy_button = ui.Button(
-            label="📋 Copy Link",
+            label=t(guild_id, 'lobby_copy_btn'),
             style=discord.ButtonStyle.secondary,
-            custom_id="copy_lobby_link",
-            emoji="📋"
+            emoji="📋",
         )
         copy_button.callback = self.copy_link_callback
         self.add_item(copy_button)
-        
+
         help_button = ui.Button(
-            label="❓ Help",
+            label=t(guild_id, 'lobby_help_btn'),
             style=discord.ButtonStyle.secondary,
-            custom_id="lobby_help",
-            emoji="❓"
+            emoji="❓",
         )
         help_button.callback = self.help_callback
         self.add_item(help_button)
-        
-        self.message: discord.Message | None = None
 
     async def copy_link_callback(self, interaction: discord.Interaction):
-        """Отправляет ссылку для копирования"""
+        gid = interaction.guild_id or self.guild_id
         await interaction.response.send_message(
-            f"**📋 Copy this link:**\n\n{self.lobby_link}\n\n"
-            f"**How to use:**\n"
-            f"• Desktop: Paste in browser or Win+R\n"
-            f"• Mobile: Long press and open with Steam app",
-            ephemeral=True
+            t(gid, 'lobby_copy_msg', link=self.lobby_link),
+            ephemeral=True,
         )
 
     async def help_callback(self, interaction: discord.Interaction):
-        """Показывает подробную инструкцию"""
-        help_embed = Embed(
-            title="❓ How to Join Steam Lobby",
-            description="There are several ways to join the lobby:",
-            color=0x0099ff
-        )
-        
-        help_embed.add_field(
-            name="🖥️ Desktop (Recommended)",
-            value=(
-                "**Method 1:** Click 'Join Lobby' button\n"
-                "**Method 2:** Click 'Copy Link', then:\n"
-                "  • Press `Win+R` (Windows) or `Cmd+Space` (Mac)\n"
-                "  • Paste the link and press Enter\n"
-                "**Method 3:** Copy link and paste in browser address bar"
-            ),
-            inline=False
-        )
-        
-        help_embed.add_field(
-            name="📱 Mobile",
-            value=(
-                "1. Click 'Copy Link'\n"
-                "2. Long press the link\n"
-                "3. Select 'Open with Steam'\n"
-                "4. Steam app will open and join the lobby"
-            ),
-            inline=False
-        )
-        
-        help_embed.add_field(
-            name="⚠️ Troubleshooting",
-            value=(
-                "• Make sure Steam is running\n"
-                "• Check you own the game\n"
-                "• Verify your Steam profile is public\n"
-                "• Try copying the link manually"
-            ),
-            inline=False
-        )
-        
-        help_embed.set_footer(text="Steam Lobby Helper")
-        
-        await interaction.response.send_message(embed=help_embed, ephemeral=True)
+        gid = interaction.guild_id or self.guild_id
+        embed = Embed(title=t(gid, 'lobby_help_title'), color=0x0099ff)
+        embed.add_field(name=t(gid, 'lobby_help_pc_name'), value=t(gid, 'lobby_help_pc_value'), inline=False)
+        embed.add_field(name=t(gid, 'lobby_help_mobile_name'), value=t(gid, 'lobby_help_mobile_value'), inline=False)
+        embed.add_field(name=t(gid, 'lobby_help_trouble_name'), value=t(gid, 'lobby_help_trouble_value'), inline=False)
+        await interaction.response.send_message(embed=embed, ephemeral=True)
 
     async def on_timeout(self):
-        """Удаляет кнопки после истечения таймаута"""
         for item in self.children:
             item.disabled = True
-        
-        if hasattr(self, 'message') and self.message:
+
+        if self.message:
             try:
-                await self.message.edit(view=self)
+                embeds = self.message.embeds
+                if embeds:
+                    embed = embeds[0]
+                    embed.color = 0x747f8d
+                    embed.set_footer(
+                        text=t(self.guild_id, 'lobby_expired'),
+                        icon_url=embed.footer.icon_url,
+                    )
+                    await self.message.edit(embed=embed, view=self)
+                else:
+                    await self.message.edit(view=self)
             except discord.NotFound:
                 pass
             except Exception as e:
                 print(f"Error updating lobby message on timeout: {e}")
+
 
 # === Game Autocomplete ===
 async def game_autocomplete(
@@ -1535,175 +1715,173 @@ async def common_games_handler(interaction: discord.Interaction, user: discord.M
     view = GamesView(interaction.user, [interaction.user, user], gid)
     await view.render(interaction)
 
-async def create_lobby_handler(interaction: discord.Interaction):
-    """Создает публичное объявление о лобби в канале (автоматически получает лобби)"""
-    gid = interaction.guild_id
-    
-    await interaction.response.defer(ephemeral=True)
-    
-    status_msg = await interaction.followup.send(t(gid, 'checking_profile'), ephemeral=True)
-    
-    lobby_result = await get_lobby_from_profile(interaction.user.id)
-    
-    if not lobby_result or 'error' in lobby_result:
-        error_type = lobby_result.get('error', 'unknown') if lobby_result else 'no_profile'
-        
-        if error_type == 'no_profile':
-            return await status_msg.edit(content=t(gid, 'not_verified'))
-        elif error_type == 'profile_private':
-            return await status_msg.edit(content=t(gid, 'profile_private'))
-        elif error_type == 'not_in_game':
-            return await status_msg.edit(content=t(gid, 'not_in_game'))
-        elif error_type == 'game_no_lobby':
-            game_name = lobby_result.get('game_name', 'Unknown')
-            return await status_msg.edit(
-                content=t(gid, 'game_no_lobby').replace('{game}', game_name)
-            )
-        else:
-            return await status_msg.edit(content=t(gid, 'no_lobby_found'))
-    
-    appid = lobby_result['appid']
-    game_name = lobby_result.get('game_name', 'Unknown Game')
-    lobby_link = lobby_result['full_link']
-    
-    game_info = await get_game_info_by_appid(appid)
-    icon_hash = game_info['icon_hash'] if game_info else ''
-    
-    if game_info and game_info['game_name']:
-        game_name = game_info['game_name']
-    
-    embed = Embed(
-        title=t(gid, 'lobby_title'),
-        description=t(gid, 'lobby_description', creator=interaction.user.display_name, game=game_name),
-        color=0x00d4aa
-    )
-    
-    header_url = f"https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/header.jpg"
-    embed.set_image(url=header_url)
-    
-    if icon_hash:
-        icon_url = f"https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/{appid}/{icon_hash}.jpg"
-        embed.set_thumbnail(url=icon_url)
-    
-    embed.add_field(
-        name="🎮 Game Information",
-        value=f"**Game:** {game_name}\n**Host:** {interaction.user.mention}\n**Status:** Looking for teammates!",
-        inline=False
-    )
-    
-    embed.add_field(
-        name="🔗 How to Join",
-        value=(
-            "**1.** Click the 'Join Lobby' button below\n"
-            "**2.** Or click 'Copy Link' and paste it in your browser\n"
-            "**3.** Or press Win+R, paste the link, and hit Enter"
-        ),
-        inline=False
-    )
-    
-    embed.add_field(
-        name="📎 Direct Link",
-        value=f"`{lobby_link}`",
-        inline=False
-    )
-    
-    embed.set_footer(
-        text=t(gid, 'lobby_by') + f" {interaction.user.display_name}", 
-        icon_url=interaction.user.display_avatar.url
-    )
-    embed.timestamp = utcnow()
-    
-    view = LobbyJoinView(lobby_link, gid)
-    
-    sent_message = await interaction.channel.send(embed=embed, view=view)
-    view.message = sent_message
-    
-    await status_msg.edit(content=t(gid, 'lobby_created'))
+def _lobby_error_text(gid: int, result: dict) -> str:
+    """Единое сообщение об ошибке для всех ошибок get_lobby_from_profile."""
+    error = result.get('error')
+    if error == 'no_profile':
+        return t(gid, 'not_verified')
+    if error == 'profile_private':
+        return t(gid, 'profile_private')
+    if error == 'not_in_game':
+        return t(gid, 'not_in_game')
+    if error == 'game_no_lobby':
+        return t(gid, 'game_no_lobby')
+    if error in ('api_error', 'invalid_url', 'invalid_steamid', 'player_not_found'):
+        return t(gid, 'lobby_api_error')
+    return t(gid, 'no_lobby_found')
 
-async def invite_player_handler(interaction: discord.Interaction, user: discord.Member):
-    """Отправляет личное приглашение игроку (автоматически получает лобби из профиля)"""
-    gid = interaction.guild_id
-    
-    await interaction.response.defer(ephemeral=True)
-    
-    status_msg = await interaction.followup.send(t(gid, 'checking_profile'), ephemeral=True)
-    
-    lobby_result = await get_lobby_from_profile(interaction.user.id)
-    
-    if not lobby_result or 'error' in lobby_result:
-        error_type = lobby_result.get('error', 'unknown') if lobby_result else 'no_profile'
-        
-        if error_type == 'no_profile':
-            return await status_msg.edit(content=t(gid, 'not_verified'))
-        elif error_type == 'profile_private':
-            return await status_msg.edit(content=t(gid, 'profile_private'))
-        elif error_type == 'not_in_game':
-            return await status_msg.edit(content=t(gid, 'not_in_game'))
-        elif error_type == 'game_no_lobby':
-            game_name = lobby_result.get('game_name', 'Unknown')
-            return await status_msg.edit(
-                content=t(gid, 'game_no_lobby').replace('{game}', game_name)
-            )
+
+def _check_lobby_cooldown(user_id: int) -> int:
+    """Возвращает сколько секунд осталось до следующего использования (0 - можно)."""
+    now = time.monotonic()
+    # Заодно чистим старые записи, чтобы словарь не рос бесконечно
+    for uid in [u for u, ts in _lobby_cooldowns.items() if now - ts > LOBBY_USER_COOLDOWN]:
+        _lobby_cooldowns.pop(uid, None)
+    last = _lobby_cooldowns.get(user_id)
+    if last is not None and now - last < LOBBY_USER_COOLDOWN:
+        return int(LOBBY_USER_COOLDOWN - (now - last)) + 1
+    return 0
+
+
+async def _resolve_lobby(gid: int, user_id: int, manual_link: str | None) -> dict:
+    """Лобби из ручной ссылки (если передана) либо из профиля Steam."""
+    if manual_link:
+        lobby = parse_lobby_link(manual_link)
+        if not lobby:
+            return {'error': 'invalid_link'}
+        if lobby['kind'] == 'lobby':
+            info = await get_game_info_by_appid(lobby['appid'])
+            lobby['game_name'] = info['game_name'] if info and info['game_name'] else None
         else:
-            return await status_msg.edit(content=t(gid, 'no_lobby_found'))
-    
-    appid = lobby_result['appid']
-    game_name = lobby_result.get('game_name', 'Unknown Game')
-    lobby_link = lobby_result['full_link']
-    
-    game_info = await get_game_info_by_appid(appid)
-    icon_hash = game_info['icon_hash'] if game_info else ''
-    
-    if game_info and game_info['game_name']:
-        game_name = game_info['game_name']
-    
-    embed = Embed(
-        title=t(gid, 'invite_title'),
-        description=t(gid, 'invite_description', inviter=interaction.user.display_name, game=game_name),
-        color=0x1b2838
-    )
-    
-    header_url = f"https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/header.jpg"
-    embed.set_thumbnail(url=header_url)
-    
-    embed.add_field(
-        name="📋 Lobby Information",
-        value=f"**Game:** {game_name}\n**Host:** {interaction.user.mention}",
-        inline=False
-    )
-    
-    embed.add_field(
-        name="🔗 How to Join",
-        value=(
-            "**Option 1:** Click the button below\n"
-            "**Option 2:** Copy the link and paste it in your browser\n"
-            "**Option 3:** Press Win+R, paste the link, and press Enter"
-        ),
-        inline=False
-    )
-    
-    embed.add_field(
-        name="📎 Direct Link",
-        value=f"`{lobby_link}`",
-        inline=False
-    )
-    
-    embed.set_footer(
-        text=t(gid, 'invitation_from') + f" {interaction.user.display_name}", 
-        icon_url=interaction.user.display_avatar.url
-    )
-    embed.timestamp = utcnow()
-    
-    view = LobbyJoinView(lobby_link, gid)
-    
-    try:
-        sent_message = await user.send(embed=embed, view=view)
-        view.message = sent_message
-        await status_msg.edit(content=t(gid, 'invite_sent', user=user.mention))
-    except discord.Forbidden:
-        await status_msg.edit(
-            content=f"❌ Could not send invitation to {user.mention}. They may have DMs disabled."
+            lobby.setdefault('appid', 0)
+            lobby['game_name'] = None
+        return lobby
+    return await get_lobby_from_profile(user_id)
+
+
+async def _build_lobby_embed(gid: int, host: discord.abc.User, lobby: dict, *, invite: bool) -> Embed:
+    appid = lobby.get('appid') or 0
+    game_name = lobby.get('game_name') or 'Unknown Game'
+
+    icon_hash = ''
+    if appid:
+        game_info = await get_game_info_by_appid(appid)
+        if game_info:
+            icon_hash = game_info['icon_hash'] or ''
+            if game_info['game_name']:
+                game_name = game_info['game_name']
+
+    if invite:
+        embed = Embed(
+            title=t(gid, 'invite_title'),
+            description=t(gid, 'invite_description', inviter=host.display_name, game=game_name),
+            color=0x1b2838,
         )
+        footer = t(gid, 'invitation_from')
+    else:
+        embed = Embed(
+            title=t(gid, 'lobby_title'),
+            description=t(gid, 'lobby_description', creator=host.display_name, game=game_name),
+            color=0x00d4aa,
+        )
+        footer = t(gid, 'lobby_by')
+
+    if appid:
+        header_url = f"https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/header.jpg"
+        if invite:
+            embed.set_thumbnail(url=header_url)
+        else:
+            embed.set_image(url=header_url)
+            if icon_hash:
+                embed.set_thumbnail(
+                    url=f"https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/{appid}/{icon_hash}.jpg"
+                )
+
+    embed.add_field(
+        name=t(gid, 'lobby_info_name'),
+        value=t(gid, 'lobby_info_value', game=game_name, host=host.mention),
+        inline=False,
+    )
+    embed.add_field(name=t(gid, 'lobby_how_to_join_name'), value=t(gid, 'lobby_how_to_join_value'), inline=False)
+    # Ссылка без backticks, чтобы Discord сделал её кликабельной; копировать удобнее кнопкой Copy
+    embed.add_field(name=t(gid, 'lobby_direct_link_name'), value=lobby['full_link'], inline=False)
+
+    embed.set_footer(text=f"{footer} {host.display_name}", icon_url=host.display_avatar.url)
+    embed.timestamp = utcnow()
+    return embed
+
+
+async def _prepare_lobby(interaction: discord.Interaction, manual_link: str | None):
+    """Общая часть /create_lobby и /invite. Возвращает lobby или None (ответ пользователю уже отправлен)."""
+    gid = interaction.guild_id
+
+    remaining = _check_lobby_cooldown(interaction.user.id)
+    if remaining:
+        await interaction.response.send_message(t(gid, 'lobby_cooldown', seconds=remaining), ephemeral=True)
+        return None
+
+    await interaction.response.defer(ephemeral=True, thinking=True)
+
+    lobby = await _resolve_lobby(gid, interaction.user.id, manual_link)
+
+    if 'error' in lobby:
+        if lobby['error'] == 'invalid_link':
+            text = t(gid, 'invalid_lobby_link')
+        else:
+            text = _lobby_error_text(gid, lobby)
+        await interaction.followup.send(text, ephemeral=True)
+        return None
+
+    _lobby_cooldowns[interaction.user.id] = time.monotonic()
+    return lobby
+
+
+async def create_lobby_handler(interaction: discord.Interaction, lobby_link: str | None = None):
+    """Публичное объявление о лобби в канале."""
+    gid = interaction.guild_id
+    lobby = await _prepare_lobby(interaction, lobby_link)
+    if not lobby:
+        return
+
+    embed = await _build_lobby_embed(gid, interaction.user, lobby, invite=False)
+    view = LobbyJoinView(lobby, gid)
+
+    try:
+        view.message = await interaction.channel.send(
+            embed=embed, view=view,
+            allowed_mentions=discord.AllowedMentions.none(),  # упоминание хоста без пинга
+        )
+    except (discord.Forbidden, discord.HTTPException) as e:
+        print(f"Failed to post lobby announcement: {e}")
+        return await interaction.followup.send(t(gid, 'lobby_post_failed'), ephemeral=True)
+
+    await interaction.followup.send(t(gid, 'lobby_created'), ephemeral=True)
+
+
+async def invite_player_handler(interaction: discord.Interaction, user: discord.Member, lobby_link: str | None = None):
+    """Личное приглашение в лобби через DM."""
+    gid = interaction.guild_id
+
+    if user.bot or user.id == interaction.user.id:
+        return await interaction.response.send_message(t(gid, 'invite_invalid_target'), ephemeral=True)
+
+    lobby = await _prepare_lobby(interaction, lobby_link)
+    if not lobby:
+        return
+
+    embed = await _build_lobby_embed(gid, interaction.user, lobby, invite=True)
+    view = LobbyJoinView(lobby, gid)
+
+    try:
+        view.message = await user.send(embed=embed, view=view)
+    except discord.Forbidden:
+        return await interaction.followup.send(t(gid, 'invite_dm_closed', user=user.mention), ephemeral=True)
+    except discord.HTTPException as e:
+        print(f"Failed to send invite DM: {e}")
+        return await interaction.followup.send(t(gid, 'invite_dm_closed', user=user.mention), ephemeral=True)
+
+    await interaction.followup.send(t(gid, 'invite_sent', user=user.mention), ephemeral=True)
+
 
 # === Command Registration ===
 async def register_commands_for_guild(guild: discord.Guild, lang: str):
@@ -1728,13 +1906,17 @@ async def register_commands_for_guild(guild: discord.Guild, lang: str):
         await common_games_handler(interaction, user)
     
     @app_commands.command(name=t(guild.id, 'cmd_invite_player'), description=t(guild.id, 'cmd_invite_desc'))
-    @app_commands.describe(user=t(guild.id, 'cmd_invite_param_user'))
-    async def invite_player_cmd(interaction: discord.Interaction, user: discord.Member):
-        await invite_player_handler(interaction, user)
+    @app_commands.describe(
+        user=t(guild.id, 'cmd_invite_param_user'),
+        lobby_link=t(guild.id, 'cmd_invite_param_lobby'),
+    )
+    async def invite_player_cmd(interaction: discord.Interaction, user: discord.Member, lobby_link: str | None = None):
+        await invite_player_handler(interaction, user, lobby_link)
     
     @app_commands.command(name=t(guild.id, 'cmd_create_lobby'), description=t(guild.id, 'cmd_create_lobby_desc'))
-    async def create_lobby_cmd(interaction: discord.Interaction):
-        await create_lobby_handler(interaction)
+    @app_commands.describe(lobby_link=t(guild.id, 'cmd_create_lobby_param'))
+    async def create_lobby_cmd(interaction: discord.Interaction, lobby_link: str | None = None):
+        await create_lobby_handler(interaction, lobby_link)
     
     bot.tree.add_command(link_steam_cmd, guild=guild)
     bot.tree.add_command(unlink_steam_cmd, guild=guild)
@@ -1762,40 +1944,26 @@ async def set_language(interaction: discord.Interaction, language: str):
     await register_commands_for_guild(interaction.guild, language)
     await interaction.followup.send("✅ Commands updated to new language!", ephemeral=True)
 
-@bot.tree.command(name='check_discounts', description='Manually check for 100% discounts (Admin only)')
+@bot.tree.command(name='check_discounts', description='Check for 100% discounts now (Admin only)')
 @app_commands.default_permissions(administrator=True)
 async def check_discounts_command(interaction: discord.Interaction):
     await interaction.response.defer(ephemeral=True)
-    
+
     try:
-        free_games = await check_free_promotions()
-        
-        if not free_games:
-            await interaction.followup.send(
-                "✅ Check complete - no new 100% discount games found.",
-                ephemeral=True
-            )
-            return
-        
-        games_list = "\n".join([
-            f"• **{g['name']}** (${g['original_price']:.2f})"
-            for g in free_games
-        ])
-        
+        ch = await get_discount_channel()
+        found, sent = await run_discount_check(ch)
+
+        if not found:
+            return await interaction.followup.send("✅ Check complete - no 100% discount games right now.", ephemeral=True)
+
+        games_list = "\n".join(f"• **{g['name']}** (${g['original_price']:.2f})" for g in found)
+        tail = (f"📨 New alerts posted: {sent}" if ch else "ℹ️ DISCOUNT_CHANNEL_ID is not set - nothing was posted.")
         await interaction.followup.send(
-            f"🎉 Found {len(free_games)} game(s) with 100% discount:\n\n{games_list}\n\n"
-            f"Alerts will be sent to the configured channel.",
-            ephemeral=True
+            f"🎉 Found {len(found)} game(s) with 100% discount:\n\n{games_list}\n\n{tail}",
+            ephemeral=True,
         )
-        
-        if DISCOUNT_CHANNEL_ID > 0:
-            await discount_game_check()
-        
     except Exception as e:
-        await interaction.followup.send(
-            f"❌ Error checking discounts: {str(e)}",
-            ephemeral=True
-        )
+        await interaction.followup.send(f"❌ Error checking discounts: {e}", ephemeral=True)
 
 # === Events ===
 @bot.event
@@ -1879,98 +2047,25 @@ async def daily_link_check():
             await save_games(p['discord_id'], games)
         await asyncio.sleep(1)
 
-@tasks.loop(hours=6)
+@tasks.loop(minutes=DISCOUNT_CHECK_INTERVAL_MIN)
 async def discount_game_check():
-    """Проверяет Steam на игры со 100% скидкой"""
-    ch = bot.get_channel(DISCOUNT_CHANNEL_ID)
+    """Периодически проверяет Steam на игры со 100% скидкой и публикует новые."""
+    ch = await get_discount_channel()
     if not ch:
-        print("Discord channel not configured for discount alerts")
+        print("Discount channel is not configured or not accessible")
         return
-    
-    print("Starting Steam 100% discount check...")
-    
     try:
-        free_games = await check_free_promotions()
-        
-        if not free_games:
-            print("No 100% discount games found")
-            return
-        
-        async with db_pool.acquire() as conn:
-            existing = {
-                r['game_link'] 
-                for r in await conn.fetch('SELECT game_link FROM sent_sales')
-            }
-            
-            sent_count = 0
-            
-            for game in free_games:
-                game_url = game['url']
-                
-                if game_url in existing:
-                    continue
-                
-                await conn.execute('''
-                    INSERT INTO sent_sales (game_link, discount_end) 
-                    VALUES ($1, NOW() + interval '14 days') 
-                    ON CONFLICT DO NOTHING
-                ''', game_url)
-                
-                # Формируем описание с информацией о времени окончания
-                description_parts = [
-                    f"**[{game['name']}]({game_url})**\n",
-                    f"💵 Regular Price: **${game['original_price']:.2f}**",
-                    f"✨ Now: **FREE**\n"
-                ]
-                
-                # Добавляем информацию о времени окончания акции
-                promo_end = game.get('promo_end')
-                if promo_end:
-                    # Конвертируем Unix timestamp в Discord timestamp
-                    end_timestamp = f"<t:{promo_end}:F>"  # Полная дата и время
-                    end_relative = f"<t:{promo_end}:R>"  # Относительное время (через X часов)
-                    description_parts.append(f"⏰ **Offer ends:** {end_timestamp} ({end_relative})")
-                else:
-                    description_parts.append(f"⏰ **Limited Time Offer - Claim it now!**")
-                
-                # Добавляем короткое описание
-                if game['short_description']:
-                    description_parts.append(f"\n{game['short_description'][:200]}...")
-                
-                embed = Embed(
-                    title="🎉 FREE TO KEEP - 100% OFF! [STEAM]",
-                    description="\n".join(description_parts),
-                    color=0x1b2838  # Steam синий цвет
-                )
-                
-                if game['header_image']:
-                    embed.set_image(url=game['header_image'])
-                
-                # Добавляем thumbnail с логотипом Steam
-                embed.set_thumbnail(url="https://upload.wikimedia.org/wikipedia/commons/thumb/8/83/Steam_icon_logo.svg/512px-Steam_icon_logo.svg.png")
-                
-                embed.set_footer(
-                    text="Steam 100% Discount Alert • Click title to claim!"
-                )
-                embed.timestamp = utcnow()
-                
-                try:
-                    await ch.send(embed=embed)
-                    sent_count += 1
-                    print(f"✓ Sent alert for: {game['name']}")
-                    
-                    await asyncio.sleep(2)
-                    
-                except Exception as e:
-                    print(f"Error sending message for {game['name']}: {e}")
-            
-            if sent_count > 0:
-                print(f"✓ Sent {sent_count} new 100% discount alerts")
-            
+        found, sent = await run_discount_check(ch)
+        print(f"Discount check done: found {len(found)}, new alerts {sent}")
     except Exception as e:
         print(f"Error in discount_game_check: {e}")
         import traceback
         traceback.print_exc()
+
+
+@discount_game_check.before_loop
+async def _before_discount_game_check():
+    await bot.wait_until_ready()
 
 @tasks.loop(hours=1)
 async def cleanup_old_views():
@@ -1993,131 +2088,204 @@ async def cleanup_old_views():
     if to_remove:
         print(f"Cleaned up {len(to_remove)} old pagination views")
 
-@tasks.loop(hours=6)
-async def epic_free_check():
-    """Проверяет бесплатные игры в Epic Games Store"""
+# === Epic Games Free Games ===
+EPIC_CHECK_INTERVAL_MIN = 60
+EPIC_UNKNOWN_END_DEDUP_DAYS = 7
+EPIC_PARAMS = {'locale': 'en-US', 'country': 'US', 'allowCountries': 'US'}
+
+
+def _parse_epic_date(value: str | None) -> datetime | None:
+    """ISO 8601 вида 2026-12-04T16:00:00.000Z -> aware datetime (UTC)."""
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _epic_game_url(game: dict) -> str:
+    slug = game.get('productSlug')
+    if not slug:
+        for mappings in ((game.get('offerMappings') or []), ((game.get('catalogNs') or {}).get('mappings') or [])):
+            if mappings and mappings[0].get('pageSlug'):
+                slug = mappings[0]['pageSlug']
+                break
+    if not slug:
+        return "https://store.epicgames.com/free-games"
+    return f"https://store.epicgames.com/p/{slug.split('/')[0]}"
+
+
+def parse_epic_free_games(data: dict, now: datetime | None = None) -> List[Dict]:
+    """Выбирает игры, которые бесплатны прямо сейчас (скидка 100% и акция уже идёт)."""
+    now = now or utcnow()
+    elements = (((data or {}).get('data') or {}).get('Catalog') or {}).get('searchStore', {}).get('elements') or []
+    games: List[Dict] = []
+
+    for game in elements:
+        title = game.get('title')
+        if not title:
+            continue
+
+        total_price = (game.get('price') or {}).get('totalPrice') or {}
+        if (total_price.get('originalPrice') or 0) <= 0:
+            continue  # постоянно бесплатная игра или заглушка "Mystery Game"
+
+        blocks = (game.get('promotions') or {}).get('promotionalOffers') or []
+        for block in blocks:
+            for offer in block.get('promotionalOffers') or []:
+                # В Epic discountPercentage == 0 означает "скидка 100%", т.е. бесплатно
+                if (offer.get('discountSetting') or {}).get('discountPercentage') != 0:
+                    continue
+                start = _parse_epic_date(offer.get('startDate'))
+                end = _parse_epic_date(offer.get('endDate'))
+                if (start and start > now) or (end and end < now):
+                    continue
+
+                image = next((img.get('url') for img in (game.get('keyImages') or [])
+                              if img.get('type') in ('DieselStoreFrontWide', 'OfferImageWide', 'Thumbnail')), None)
+                games.append({
+                    'id': game.get('id') or title,
+                    'title': title,
+                    'url': _epic_game_url(game),
+                    'original_price': ((total_price.get('fmtPrice') or {}).get('originalPrice')) or None,
+                    'description': (game.get('description') or '').strip(),
+                    'image': image,
+                    'end': end,
+                })
+                break
+            else:
+                continue
+            break
+    return games
+
+
+async def fetch_epic_free_games() -> List[Dict] | None:
+    """None - если Epic не ответил (чтобы отличить сбой от «раздач нет»)."""
+    timeout = aiohttp.ClientTimeout(total=20)
+    async with aiohttp.ClientSession(timeout=timeout, headers=STORE_HEADERS) as session:
+        data = await _get_json(session, EPIC_API_URL, EPIC_PARAMS)
+    if data is None:
+        return None
+    return parse_epic_free_games(data)
+
+
+def build_epic_embed(game: Dict) -> Embed:
+    parts = [f"**[{game['title']}]({game['url']})**\n"]
+    if game.get('original_price'):
+        parts.append(f"💵 Regular Price: **{game['original_price']}**")
+    parts.append("✨ Now: **FREE**\n")
+
+    end = game.get('end')
+    if end:
+        ts = int(end.timestamp())
+        parts.append(f"⏰ **Offer ends:** <t:{ts}:F> (<t:{ts}:R>)")
+    else:
+        parts.append("⏰ **Limited Time Offer - Claim it now!**")
+
+    desc = game.get('description') or ''
+    if desc:
+        parts.append("\n" + (desc[:200] + '...' if len(desc) > 200 else desc))
+
+    embed = Embed(title="🎁 FREE GAME [EPIC GAMES]", description="\n".join(parts), color=0x2a2a2a)
+    if game.get('image'):
+        embed.set_image(url=game['image'])
+    embed.set_thumbnail(url="https://cdn2.unrealengine.com/epic-games-logo-400x400-400x400-8b940a8bab7a.png")
+    embed.set_footer(text="Epic Games Store • Click title to claim!")
+    embed.timestamp = utcnow()
+    return embed
+
+
+async def get_epic_channel():
+    if EPIC_CHANNEL_ID <= 0:
+        return None
     ch = bot.get_channel(EPIC_CHANNEL_ID)
-    if not ch:
-        return
-    
-    print("Checking Epic Games Store for free games...")
-    
-    async with aiohttp.ClientSession() as session:
-        async with session.get(EPIC_API_URL) as resp:
-            if not resp.ok:
-                print(f"Failed to fetch Epic API: {resp.status}")
-                return
-            data = await resp.json()
-    
-    offers = data.get('data', {}).get('Catalog', {}).get('searchStore', {}).get('elements', [])
-    
+    if ch:
+        return ch
+    try:
+        return await bot.fetch_channel(EPIC_CHANNEL_ID)
+    except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+        return None
+
+
+async def run_epic_check(ch=None) -> tuple:
+    """Один проход Epic: возвращает (найдено, отправлено). (None, 0) если Epic недоступен."""
+    games = await fetch_epic_free_games()
+    if games is None:
+        print("Failed to fetch Epic API")
+        return None, 0
+    if not games or ch is None:
+        return games, 0
+
     async with db_pool.acquire() as conn:
+        # Забываем закончившиеся раздачи - если игру раздадут снова, оповестим ещё раз
+        await conn.execute("DELETE FROM sent_epic WHERE offer_end < (NOW() AT TIME ZONE 'UTC') - interval '1 day'")
         existing = {r['game_title'] for r in await conn.fetch('SELECT game_title FROM sent_epic')}
-        
-        sent_count = 0
-        
-        for game in offers:
-            title = game.get('title')
-            if not title or title in existing:
-                continue
-            
-            promos = game.get('promotions') or {}
-            promotional_offers = promos.get('promotionalOffers', [])
-            
-            if not promotional_offers:
-                continue
-            
-            for block in promotional_offers:
-                for offer in block.get('promotionalOffers', []):
-                    discount_percent = offer.get('discountSetting', {}).get('discountPercentage', 0)
-                    
-                    # Проверяем что игра бесплатна (скидка 0 = бесплатная)
-                    if discount_percent == 0:
-                        # Получаем дату окончания акции
-                        end_date_str = offer.get('endDate')
-                        end_timestamp = None
-                        
-                        if end_date_str:
-                            try:
-                                # Парсим ISO 8601 дату без внешних библиотек
-                                # Формат: 2024-12-19T16:00:00.000Z
-                                end_date_str = end_date_str.replace('Z', '+00:00')
-                                end_date = datetime.fromisoformat(end_date_str)
-                                end_timestamp = int(end_date.timestamp())
-                            except Exception as e:
-                                print(f"Error parsing date {end_date_str}: {e}")
-                                pass
-                        
-                        # Получаем оригинальную цену (если есть)
-                        original_price = game.get('price', {}).get('totalPrice', {}).get('fmtPrice', {}).get('originalPrice', 'Unknown')
-                        
-                        # Сохраняем в БД
-                        offer_end_time = utcnow() + timedelta(days=14) if not end_date_str else None
-                        await conn.execute(
-                            'INSERT INTO sent_epic (game_title, offer_end) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-                            title, offer_end_time or utcnow() + timedelta(days=14)
-                        )
-                        
-                        # Формируем URL игры
-                        slug = game.get('productSlug') or game.get('catalogNs', {}).get('mappings', [{}])[0].get('pageSlug')
-                        url = f"https://www.epicgames.com/store/p/{slug}" if slug else "https://www.epicgames.com/store"
-                        
-                        # Получаем описание
-                        description = game.get('description', '')
-                        
-                        # Формируем embed
-                        description_parts = [
-                            f"**[{title}]({url})**\n",
-                        ]
-                        
-                        if original_price and original_price != 'Unknown':
-                            description_parts.append(f"💵 Regular Price: **{original_price}**")
-                        
-                        description_parts.append(f"✨ Now: **FREE**\n")
-                        
-                        # Добавляем время окончания акции
-                        if end_timestamp:
-                            end_discord_time = f"<t:{end_timestamp}:F>"
-                            end_relative = f"<t:{end_timestamp}:R>"
-                            description_parts.append(f"⏰ **Offer ends:** {end_discord_time} ({end_relative})")
-                        else:
-                            description_parts.append(f"⏰ **Limited Time Offer - Claim it now!**")
-                        
-                        # Добавляем описание игры
-                        if description:
-                            description_parts.append(f"\n{description[:200]}...")
-                        
-                        embed = Embed(
-                            title="🎁 FREE GAME [EPIC GAMES]",
-                            description="\n".join(description_parts),
-                            color=0x2a2a2a  # Epic Games черный цвет
-                        )
-                        
-                        # Добавляем изображение игры
-                        images = game.get('keyImages', [])
-                        for img in images:
-                            if img.get('type') in ['DieselStoreFrontWide', 'OfferImageWide']:
-                                embed.set_image(url=img.get('url'))
-                                break
-                        
-                        # Thumbnail с логотипом Epic
-                        embed.set_thumbnail(url="https://cdn2.unrealengine.com/epic-games-logo-400x400-400x400-8b940a8bab7a.png")
-                        
-                        embed.set_footer(text="Epic Games Store • Click title to claim!")
-                        embed.timestamp = utcnow()
-                        
-                        try:
-                            await ch.send(embed=embed)
-                            sent_count += 1
-                            print(f"✓ Sent Epic alert for: {title}")
-                            await asyncio.sleep(2)
-                        except Exception as e:
-                            print(f"Error sending Epic message for {title}: {e}")
-        
-        if sent_count > 0:
-            print(f"✓ Sent {sent_count} new Epic Games alerts")
-        else:
-            print("No new Epic Games promotions found")
+
+    sent = 0
+    for game in games:
+        if game['title'] in existing:
+            continue
+        try:
+            await ch.send(embed=build_epic_embed(game))
+        except (discord.Forbidden, discord.HTTPException) as e:
+            print(f"Error sending Epic message for {game['title']}: {e}")
+            continue  # не записываем - повторим в следующий проход
+
+        # В колонку TIMESTAMP (без часового пояса) нужно передавать naive-UTC datetime
+        end = game['end'].astimezone(timezone.utc).replace(tzinfo=None) if game.get('end') \
+            else utcnow().replace(tzinfo=None) + timedelta(days=EPIC_UNKNOWN_END_DEDUP_DAYS)
+        async with db_pool.acquire() as conn:
+            await conn.execute('''
+                INSERT INTO sent_epic (game_title, offer_end) VALUES ($1, $2)
+                ON CONFLICT (game_title) DO UPDATE SET offer_end = EXCLUDED.offer_end
+            ''', game['title'], end)
+        sent += 1
+        print(f"✓ Sent Epic alert for: {game['title']}")
+        await asyncio.sleep(2)
+
+    return games, sent
+
+
+@tasks.loop(minutes=EPIC_CHECK_INTERVAL_MIN)
+async def epic_free_check():
+    """Проверяет бесплатные игры в Epic Games Store."""
+    ch = await get_epic_channel()
+    if not ch:
+        print("Epic channel is not configured or not accessible")
+        return
+    try:
+        found, sent = await run_epic_check(ch)
+        print(f"Epic check done: found {len(found) if found is not None else 'n/a'}, new alerts {sent}")
+    except Exception as e:
+        print(f"Error in epic_free_check: {e}")
+        import traceback
+        traceback.print_exc()
+
+
+@epic_free_check.before_loop
+async def _before_epic_free_check():
+    await bot.wait_until_ready()
+
+
+@bot.tree.command(name='check_epic', description='Check Epic free games now (Admin only)')
+@app_commands.default_permissions(administrator=True)
+async def check_epic_command(interaction: discord.Interaction):
+    await interaction.response.defer(ephemeral=True)
+    try:
+        ch = await get_epic_channel()
+        found, sent = await run_epic_check(ch)
+        if found is None:
+            return await interaction.followup.send("❌ Epic Games API is not responding.", ephemeral=True)
+        if not found:
+            return await interaction.followup.send("✅ No free Epic games right now.", ephemeral=True)
+        games_list = "\n".join(f"• **{g['title']}**" for g in found)
+        tail = f"📨 New alerts posted: {sent}" if ch else "ℹ️ EPIC_CHANNEL_ID is not set - nothing was posted."
+        await interaction.followup.send(f"🎁 Free on Epic ({len(found)}):\n\n{games_list}\n\n{tail}", ephemeral=True)
+    except Exception as e:
+        await interaction.followup.send(f"❌ Error: {e}", ephemeral=True)
+
 
 # === Start ===
 if __name__ == '__main__':
